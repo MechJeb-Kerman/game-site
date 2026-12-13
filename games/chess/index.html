@@ -1030,8 +1030,9 @@
     levelsEl.hidden = G.mode === 'online';
   }
 
-  function setMode(mode) {
-    if (mode === G.mode) { if (mode === 'online' && np) np.open(); return; }
+  function setMode(mode, opts) {
+    opts = opts || {};
+    if (mode === G.mode) { if (mode === 'online' && np && !opts.quiet) np.open(); return; }
     G.mode = mode;
     syncModeUI();
     if (mode === 'online') {
@@ -1039,7 +1040,8 @@
       if (!n) { statusEl.textContent = '联机组件没加载'; return; }
       newGame();
       overEl.hidden = true;
-      n.open();
+      // quiet：看棋谱 / 观战只想把棋盘铺满，面板由组件自己按需显示
+      if (!opts.quiet) n.open();
       renderPanel();
     } else {
       if (np) np.close();            // 切回人机就把联机面板收起来，别盖住右下角「重新开局」
@@ -1097,8 +1099,11 @@
   syncModeUI();
   fitBoard();
   setTimeout(fitBoard, 60);
-  /* 带 ?room=CODE 打开时直接进联机模式（小部件会自动入房） */
-  if (/[?&]room=/.test(location.search)) setMode('online');
+  /* 带 ?room=CODE 打开时直接进联机模式（小部件会自动入房）；
+     ?watch= / ?replay=ID 同样要先有联机态，但对局面板不主动摊开，别盖住棋盘 */
+  if (/[?&](room|watch|replay)=/.test(location.search)) {
+    setMode('online', { quiet: /[?&](watch|replay)=/.test(location.search) });
+  }
 
   /* 自动化验收只读句柄：tools/board-games-test.mjs / tools/gamepad-test.mjs / tools/browser-smoke.mjs 依赖此契约 */
   window.BOARD = {

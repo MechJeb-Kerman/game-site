@@ -909,8 +909,13 @@
     }, 1400);
   }
 
-  function setMode(m) {
-    if (m === mode) return;
+  function setMode(m, opts) {
+    opts = opts || {};
+    if (m === mode) {
+      // 已经在联机态又被叫一次（比如切回同一个 tab）：只有明确要开面板时才摊开
+      if (m === 'online' && np && !opts.quiet) np.open();
+      return;
+    }
     mode = m;
     document.body.className = (np ? 'npmounted ' : '') + (m === 'online' ? 'online' : '');
     var btns = document.querySelectorAll('.seg button');
@@ -921,7 +926,9 @@
       mountNP();
       resetBoard();
       updateStatus();
-      if (np) np.open();                      // 直接把联机面板摊开，让人知道下一步做什么
+      // 直接把联机面板摊开，让人知道下一步做什么；quiet 用于「看棋谱/观战」这种
+      // 只想把棋盘铺满、不想让面板盖住它的场合
+      if (np && !opts.quiet) np.open();
     } else {
       if (np) np.close();                     // 切回人机就把联机面板收起来，别盖住右下角
       newGame();
@@ -969,7 +976,11 @@
   draw();
   setTimeout(layout, 60);
   setTimeout(layout, 400);
-  if (/[?&]room=[A-Za-z0-9]{4,8}/.test(location.search)) setMode('online');   // 邀请链接直接进联机
+  // 邀请链接（?room=CODE）直接进联机并摊开面板；观战（?watch=）与棋谱回放（?replay=ID）
+  // 只需要联机态把组件挂上、让回调生效，面板由组件自己打开，别盖住棋盘
+  if (/[?&]room=[A-Za-z0-9]{4,8}/.test(location.search) || /[?&](watch|replay)=/.test(location.search)) {
+    setMode('online', { quiet: /[?&](watch|replay)=/.test(location.search) });
+  }
 
   /* 给自动化冒烟测试留一个只读探针（不影响游戏逻辑） */
   window.__gomoku = {

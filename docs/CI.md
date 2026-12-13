@@ -14,7 +14,7 @@
 | 传输层断言 | `curl -D -` 比响应头 | 没压缩、缓存分级被改坏、登录页被公共缓存，都会直接红 |
 
 `browser-e2e` 是独立 job：runner 自带 Chrome，所以不需要 `npx playwright install`，仓库仍然只有 express 一个依赖。
-它起一个真服务，然后跑棋盘对战、手柄、离线上传队列、PWA 离线接管四套 CDP 验收脚本——这四套以前只能在开发机上手动跑。
+它起一个真服务，然后跑棋盘对战、手柄、离线上传队列、对局回放时间轴、PWA 离线接管五套 CDP 验收脚本——这五套以前只能在开发机上手动跑。
 
 冒烟阶段用 `PORT=3000` 起服务，30 秒内轮询到首页可用就继续；失败会把 `server.log` 尾部打出来。
 
@@ -26,7 +26,7 @@
 - **两线对等**：`worker-app / worker-feature / worker-play / worker-mail-oauth / worker-search / worker-static`——同一个功能在 Express 与 Workers 两边都要过。
 - **整合测试**：`account / features / play-api` 需要站点在跑。`test-all` 会自己在随机端口（3300–3499）起一个临时服务，跑完杀掉，不碰你可能开着的 3000。
 
-刻意不跑的三类：**需要真浏览器的**（`browser-smoke`、`pages-smoke`、`pwa-test`、`board-games-test`、`gamepad-test`）、**生成器**（`gen-*`、`meili-index`）、**本地服务器/打包**（`serve-dist`、`serve-worker`、`d1-local`、`zip-dist`）。
+刻意不跑的三类：**需要真浏览器的**（`browser-smoke`、`pages-smoke`、`pwa-test`、`board-games-test`、`gamepad-test`、`replay-timeline-test`）、**生成器**（`gen-*`、`meili-index`）、**本地服务器/打包**（`serve-dist`、`serve-worker`、`d1-local`、`zip-dist`）。
 
 ## 为什么是这些用例
 
@@ -57,6 +57,6 @@ Git Bash 下构建静态站要加 `MSYS2_ARG_CONV_EXCL='*'`，否则 `--base=/` 
 
 ## 已知缺口
 
-- **浏览器端 E2E 没有进 CI**：棋盘拖动、离线队列、对局回放、PWA 安装这些只有 `tools/browser-smoke.mjs` / `tools/pwa-test.mjs` / `tools/board-games-test.mjs` 能测，需要 Chrome + CDP（runner 上装浏览器 + 起 `--remote-debugging-port` 才能进 CI）。
+- **仍有几套浏览器验收没进 CI**：`replay-timeline-test`、`board-games-test`、`gamepad-test`、`offline-queue-test`、`pwa-test` 已经在 `browser-e2e` job 里天天跑，但 `browser-smoke.mjs`（会真登录管理员、真投票并重拍 `docs/screens/*.png`）与 `pages-smoke.mjs`（依赖 `dist-cf` 产物）仍只在开发机上手动跑——前者动数据、后者动产物，进 CI 要先把副作用隔离。
 - **`worker/` 的部署没有 CI**：功能对等有测，但 `wrangler deploy` 与 D1 迁移不在流水线里。
 - **`data/games.db` 每次 CI 都是新建的**（`.gitignore` 已排除），榜单/热度在 CI 里恒为空表——断言只校验结构与状态码，不校验具体排名。

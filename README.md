@@ -114,7 +114,7 @@ pnpm start                                               # 或 pnpm dev（--watc
 ```
 game-site/
 ├── server.js            Express 入口：安全头、静态目录、页面路由、API、登录守卫
-├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay / test:db-migrations / test:ratelimit-admin / test:attach-admin / test:search-reindex
+├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay / test:db-migrations / test:ratelimit-admin / test:attach-admin / test:search-reindex / test:replay-timeline
 ├── data/games.db        SQLite 数据库（首次启动自动生成）
 ├── src/
 │   ├── db.js            数据库连接、PRAGMA、建表与索引，以及 migrations/ 版本表执行器（runSqlMigrations）
@@ -215,6 +215,7 @@ game-site/
 │   ├── mail-admin-test.mjs      /admin/mail 后台与退信回调 68 项：后台页六区块 / 权限 / 抑制与解除 / 名单挡投递 / 退信与投诉四分支 / 进程内闸门（pnpm test:mail-admin）
 │   ├── ratelimit-admin-test.mjs /admin/ratelimit-stats 观测页 43 项：两线渲染与六面板 / 权限（未登录与普通用户）/ 频控窗口口径 / 命中率分母为 0 显示「—」/ 两条线各自的空态 / 后台入口（pnpm test:ratelimit-admin）
 │   ├── search-reindex-test.mjs 搜索索引重建 60 项：观测页面板与灰按钮 / 权限 / 手动触发先 PUT settings 再 POST documents（primaryKey=slug、条数等于 status=1）/ 假 Meili 回 500 时 lastError 可见与累计失败 / Worker 未配置态零请求 / Worker 有 D1 文档时真实推送（pnpm test:search-reindex）
+│   ├── replay-timeline-test.mjs 对局回放的时间轴浏览器验收 108 项：六款联机棋各自真下一局造棋谱，再带 ?replay=<id> 打开页面，断言面板挂上、起始 0/N、逐手「下一手」棋盘真落子、跳到终局 100% 标「（终局）」、回到开局归零、连点两次停在第二手、自动播放持续推进与按钮改「暂停」；顺带验 ?replay= 能被 gomoku / chess / xiangqi 识别为联机态（pnpm test:replay-timeline，需 Chrome，进 CI 的 browser-e2e）
 │   ├── push-test.mjs            Web Push 143 项：RFC 8291 测试向量 / 头布局与密文长度 / VAPID JWT / 假推送服务 404·410·500·201 / 两条线装配一致性 / 未配置空转（pnpm test:push）
 │   ├── daily-reward-test.mjs    打卡奖励 143 项：8 档奖励清单 / 连续与累计的临界值 / 月度全勤与跨月 / 补做与断签口径 / 缺字段降级 / 等级叠加与徽章回归（pnpm test:rewards）
 │   ├── replay-identity-test.mjs 棋谱账号级绑定 133 项（两条线各一套）：建房 / 加入 / 匹配落 userId、saveReplay 拷进棋谱、ownerId 过滤、老库自动补列与回退昵称（pnpm test:replay-identity）

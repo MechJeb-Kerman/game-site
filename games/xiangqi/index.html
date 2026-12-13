@@ -1034,8 +1034,10 @@
   layout();
   newGame(true);
   layout();
-  /* 带 ?room=CODE 打开时直接进联机模式（小部件会自动入房） */
-  if (/[?&]room=/.test(location.search)) setMode('online');
+  /* 带 ?room=CODE 打开时直接进联机模式（小部件会自动入房）；
+     ?watch= / ?replay=ID 也要先进联机态 —— 本页的四个 NetPlay 回调都 gate 在
+     G.mode === 'online' 上，不进联机态回放就被全部吞掉（面板照旧显示，棋盘不动） */
+  if (/[?&](room|watch|replay)=/.test(location.search)) setMode('online');
 
   /* 自动化验收只读句柄：tools/board-games-test.mjs / tools/gamepad-test.mjs / tools/browser-smoke.mjs 依赖此契约 */
   window.BOARD = {

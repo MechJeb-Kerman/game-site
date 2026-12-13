@@ -179,12 +179,13 @@ jobs:
           done
           curl -sf -o /dev/null http://127.0.0.1:3000/ || { echo "::error::服务没起来"; tail -40 e2e-server.log; exit 1; }
 
-      # 三套都是「起 headless Chrome → 连 CDP → 真点」的验收脚本，共用 tools/browser.mjs 找浏览器。
-      - name: 棋盘对战 / 手柄 / 离线上传队列
+      # 四套都是「起 headless Chrome → 连 CDP → 真点」的验收脚本，共用 tools/browser.mjs 找浏览器。
+      - name: 棋盘对战 / 手柄 / 离线上传队列 / 回放时间轴
         run: |
           node tools/board-games-test.mjs
           node tools/gamepad-test.mjs
           node tools/offline-queue-test.mjs
+          node tools/replay-timeline-test.mjs
 
       # PWA 这条会自己建 dist-cf 再起静态壳，worker 线由 build job 里的 worker-* 套件覆盖。
       - name: PWA 离线接管

@@ -1,10 +1,10 @@
 {
-  "version": "p1-d7375dce0dd6",
-  "generatedAt": "2026-12-13T03:32:19.901Z",
+  "version": "p1-3c24b78c9fa9",
+  "generatedAt": "2026-12-13T07:45:45.009Z",
   "generator": "tools/gen-precache.mjs",
   "note": "PWA 离线清单：sw.js 在 install 时按 urls 逐条预缓存（单条失败只计数，不整体失败）",
   "count": 44,
-  "bytes": 1076428,
+  "bytes": 1077620,
   "maxBytes": 95216,
   "urls": [
     {
@@ -38,8 +38,8 @@
     {
       "url": "/games/chess/index.html",
       "kind": "game",
-      "revision": "ab54d7a4ec34",
-      "bytes": 47787,
+      "revision": "25a7395cc822",
+      "bytes": 48127,
       "file": "games/chess/index.html"
     },
     {
@@ -59,8 +59,8 @@
     {
       "url": "/games/gomoku/index.html",
       "kind": "game",
-      "revision": "8916d8265045",
-      "bytes": 41385,
+      "revision": "ed2f2e599660",
+      "bytes": 42011,
       "file": "games/gomoku/index.html"
     },
     {
@@ -171,8 +171,8 @@
     {
       "url": "/games/xiangqi/index.html",
       "kind": "game",
-      "revision": "d0d15471ca0f",
-      "bytes": 44423,
+      "revision": "7ceb9a54082b",
+      "bytes": 44649,
       "file": "games/xiangqi/index.html"
     },
     {

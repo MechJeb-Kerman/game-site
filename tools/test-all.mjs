@@ -7,7 +7,7 @@
  *
  * 不在这里跑的三类（原因见 docs/CI.md 与各脚本头部注释）：
  *   1) 需要站点在跑的整合测试（account/feature/play-api —— 它们自己会起临时端口，这里照跑）；
- *   2) 需要真浏览器的（browser-smoke / pages-smoke / pwa-test / board-games / gamepad / offline-queue）；
+ *   2) 需要真浏览器的（browser-smoke / pages-smoke / pwa-test / board-games / gamepad / offline-queue / replay-timeline）；
  *   3) 生成器与本地服务器（gen-* / build-pages / zip-dist / serve-* / d1-local / meili-index）。
  *
  *   node tools/test-all.mjs [--only=hot,seo] [--list]
