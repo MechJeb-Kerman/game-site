@@ -526,6 +526,47 @@ async function readBody(request) {
   }
 }
 
+/**
+ * 同名字段全收下（readBody 对同名多值只保留最后一个，批量审核的勾选框会只剩一件）。
+ * 返回 { fields, all }：fields 与 readBody 口径一致（最后一个），all 是每个名字的全部取值。
+ * 只认文本字段，文件丢掉 —— 批量审核用不到文件。
+ */
+async function readBodyMulti(request) {
+  if (request.method === 'GET' || request.method === 'HEAD') return { fields: {}, all: {} };
+  const ct = String(request.headers.get('content-type') || '');
+  const fields = {};
+  const all = {};
+  const put = (k, v) => {
+    const key = String(k);
+    fields[key] = String(v);
+    const box = all[key] || (all[key] = []);
+    box.push(String(v));
+  };
+  try {
+    if (ct.indexOf('application/json') >= 0) {
+      const j = await request.json();
+      const o = j && typeof j === 'object' ? j : {};
+      for (const k of Object.keys(o)) {
+        const v = o[k];
+        if (Array.isArray(v)) {
+          for (const x of v) if (x !== null && typeof x !== 'object') put(k, x);
+        } else if (v !== null && typeof v !== 'object') put(k, v);
+      }
+      return { fields: fields, all: all };
+    }
+    if (ct.indexOf('form') >= 0) {
+      const fd = await request.formData();
+      for (const entry of fd.entries()) if (typeof entry[1] === 'string') put(entry[0], entry[1]);
+      return { fields: fields, all: all };
+    }
+    const text = await request.text();
+    if (text) for (const entry of new URLSearchParams(text).entries()) put(entry[0], entry[1]);
+  } catch {
+    // 解析失败就当空表单，路由那边会回 none_selected
+  }
+  return { fields: fields, all: all };
+}
+
 /** 只允许站内跳转，挡掉 //evil.com 这种开放重定向 */
 function safeNext(n) {
   const s = String(n || '');
@@ -1917,11 +1958,14 @@ async function adminForumMuteById(ctx, params) {
 /* ---------- 附件审核（第十四批，与 /forum/admin 同一套权限） ---------- */
 
 /** 附件审核只认这几个错误码，别的按 default 处理（照 FORUM_ERR 归一的老规矩） */
-const ATTACH_ERR_CODES = ['not_found', 'bad_action', 'forbidden', 'reason_required'];
+const ATTACH_ERR_CODES = ['not_found', 'bad_action', 'forbidden', 'reason_required', 'none_selected'];
 
 /** 附件审核页的统一回跳：不复用 forumTo —— 那几个新码会被它归一成 default，翻不出人话 */
-function attachTo(ctx, ok, err) {
-  if (ok) return redirectTo(ctx, withQuery('/forum/admin/attachments', 'ok=' + encodeURIComponent(ok)));
+function attachTo(ctx, ok, err, n) {
+  if (ok) {
+    const p = withQuery('/forum/admin/attachments', 'ok=' + encodeURIComponent(ok));
+    return redirectTo(ctx, n === undefined ? p : withQuery(p, 'n=' + encodeURIComponent(String(n))));
+  }
   if (err) {
     const code = ATTACH_ERR_CODES.indexOf(String(err)) >= 0 ? String(err) : 'default';
     return redirectTo(ctx, withQuery('/forum/admin/attachments', 'err=' + encodeURIComponent(code)));
@@ -1939,8 +1983,38 @@ async function pageAttachAdmin(ctx) {
     pending: await attach.listPendingAttachments(ctx.db, attach.ATTACH_REVIEW_RULES.queueLimit, 0),
     rejected: await attach.listRejectedAttachments(ctx.db, 30, 0),
     ok: String(ctx.url.searchParams.get('ok') || ''),
-    err: String(ctx.url.searchParams.get('err') || '')
+    err: String(ctx.url.searchParams.get('err') || ''),
+    n: String(ctx.url.searchParams.get('n') || '')
   }));
+}
+
+/** 批量审核：勾一堆 id 落同一个结论 */
+async function adminAttachBulk(ctx) {
+  const body = await readBodyMulti(ctx.request);
+  const raw = body.all.ids || [];
+  const ids = [];
+  for (const v of raw) {
+    const n = Number(String(v).trim()) || 0;
+    if (n > 0) ids.push(n);
+  }
+  if (!ids.length) return attachTo(ctx, null, 'none_selected');
+  const action = String(body.fields.action || '');
+  const reason = String(body.fields.reason || '').trim().slice(0, 80);
+  const r = await attach.moderateAttachmentsBulk(ctx.db, ids, action, { moderatorId: ctx.user.id, reason: reason });
+  if (r && r.error) return attachTo(ctx, null, r.error);
+  await data.logAudit(ctx.db, ctx.user, 'attach.bulk', String(r.done),
+    (r.status === 'rejected' ? '批量拒绝' : '批量通过') + ' ' + r.done + ' 件（重复 ' + r.already + '，失败 ' + r.failed + '）' +
+    (reason && r.status === 'rejected' ? '：' + reason : ''));
+  return attachTo(ctx, 'bulk', null, String(r.done));
+}
+
+/** 过期清理：删 24h 前上传、始终没挂到帖子上的待审附件 */
+async function adminAttachGc(ctx) {
+  const r = await attach.gcAttachments(ctx.db);
+  if (r && r.error) return attachTo(ctx, null, 'not_found');
+  await data.logAudit(ctx.db, ctx.user, 'attach.gc', String(r.removed || 0),
+    '清掉 ' + (r.removed || 0) + ' 条孤儿待审附件，回收内容 ' + (r.purged || 0) + ' 件（cutoff ' + String(r.cutoff || '') + '）');
+  return attachTo(ctx, 'gc', null, String(r.removed || 0));
 }
 
 /** 手动跑一遍自动规则：只拒不给通过，拿不准的留在队列里 */
@@ -2742,6 +2816,8 @@ const ROUTES = [
   { m: 'POST', p: '/forum/admin/users/:id/mute', fn: adminForumMuteById, need: 'admin' },
   { m: 'GET', p: '/forum/admin/attachments', fn: pageAttachAdmin, need: 'admin' },
   { m: 'POST', p: '/forum/admin/attachments/auto', fn: adminAttachAuto, need: 'admin' },
+  { m: 'POST', p: '/forum/admin/attachments/bulk', fn: adminAttachBulk, need: 'admin' },
+  { m: 'POST', p: '/forum/admin/attachments/gc', fn: adminAttachGc, need: 'admin' },
   { m: 'POST', p: '/forum/admin/attachments/:id/review', fn: adminAttachReview, need: 'admin' },
 
   // 联机对战：房间与走法中继（五子棋 / 中国象棋 / 国际象棋等共用）

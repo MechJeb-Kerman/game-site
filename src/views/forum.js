@@ -369,12 +369,18 @@ export function forumAdminPage({ origin, user, stats = {}, pendingThreads = [], 
 export const ATTACH_REVIEW_LABEL = { pending: '待审', approved: '已通过', rejected: '已拒绝' };
 export const ATTACH_SOURCE_LABEL = { auto: '自动规则', manual: '人工', classifier: '分类器' };
 /** 回跳提示：只认识自己这几个码，别的码按「没成功」显示（不把任意文本照到页面上） */
-export const ATTACH_OK_MSG = { done: '✅ 处理好了。', auto: '🤖 自动规则跑完一遍，拿不准的都留在待审队列里。' };
+export const ATTACH_OK_MSG = {
+  done: '✅ 处理好了。',
+  auto: '🤖 自动规则跑完一遍，拿不准的都留在待审队列里。',
+  bulk: '✅ 批量处理完，勾中的都按同一个结论落了。',
+  gc: '🧹 过期清理跑完，24 小时前还没挂到帖子上的孤儿附件已经连内容一起删掉。'
+};
 export const ATTACH_ERR_MSG = {
   not_found: '这条附件不在了',
   reason_required: '拒绝要填一个理由',
   forbidden: '当前账号没有审核权限',
   bad_action: '动作不对，请用页面上的按钮',
+  none_selected: '一个都没勾，先在左边方框里选几件',
   default: '这次操作没成功，稍后再试'
 };
 
@@ -383,9 +389,11 @@ export const ATTACH_ERR_MSG = {
  * 数据来自 src/attachments.js 的 listPending / listRejected / moderationStats（Worker 线同名同形）。
  * 口径：拒绝 = 软删 + 隐藏（记录留着，能翻案）；待审不影响展示。
  */
-export function attachAdminPage({ origin, user, stats = {}, pending = {}, rejected = {}, ok = '', err = '' }) {
+export function attachAdminPage({ origin, user, stats = {}, pending = {}, rejected = {}, ok = '', err = '', n = '' }) {
   const itemsOf = (box) => (box && Array.isArray(box.items) ? box.items : []);
-  const okMsg = ATTACH_OK_MSG[String(ok || '')] || '';
+  const okKey = String(ok || '');
+  const doneN = Number(n) > 0 ? Number(n) : 0;
+  const okMsg = (ATTACH_OK_MSG[okKey] || '') + (doneN && (okKey === 'bulk' || okKey === 'gc') ? '（本次 ' + fmtNum(doneN) + ' 件）' : '');
   const errMsg = ATTACH_ERR_MSG[String(err || '')] || (err ? ATTACH_ERR_MSG.default : '');
   const thumb = (a) => {
     const id = Number(a.id) || 0;
@@ -404,16 +412,28 @@ export function attachAdminPage({ origin, user, stats = {}, pending = {}, reject
     '<input name="reason" maxlength="80" placeholder="拒绝理由（拒绝必填）" style="width:150px">' +
     '<button class="btn btn-sm ok" type="submit" name="action" value="approve">✅ 通过</button>' +
     '<button class="btn btn-sm danger" type="submit" name="action" value="reject">✖ 拒绝</button></form>';
-  const row = (a) => '<tr><td>' + thumb(a) + '</td>' +
+  /** 批量勾选框：checkbox 用 form 属性挂到页面上的批量表单（同一行里还塞着逐条表单，不能嵌套） */
+  const pick = (a) => '<input type="checkbox" form="attach-bulk" name="ids" value="' + (Number(a.id) || 0) + '" aria-label="选中这条附件">';
+  /** 注意 row 只能显式传 sel：直接 .map(row) 会把下标当 sel 传进来 */
+  const row = (a, sel) => '<tr>' + (sel ? '<td>' + pick(a) + '</td>' : '') + '<td>' + thumb(a) + '</td>' +
     '<td><b>' + esc(a.filename || '附件') + '</b><br><small class="dim">' + esc(a.mime || '—') + ' · ' + fmtSize(a.bytes) +
     (a.review_hidden ? ' · <span class="pill">已隐藏</span>' : '') + '</small></td>' +
     '<td><small class="dim">用户 #' + (Number(a.owner_id) || 0) + '<br>' + place(a) + '<br>' + stime(a.created_at) + '</small></td>' +
     '<td><small class="dim">' + esc(a.review_reason || '—') + '<br>' +
     (a.review_source ? esc(ATTACH_SOURCE_LABEL[a.review_source] || a.review_source) + ' · ' + stime(a.review_at) : '—') + '</small></td>' +
     '<td class="act">' + modForm(a) + '</td></tr>';
-  const table = (rows, empty) => rows.length
-    ? '<table class="tbl"><thead><tr><th>预览</th><th>文件</th><th>来自</th><th>审核记录</th><th>操作</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>'
+  const table = (rows, empty, sel) => rows.length
+    ? '<table class="tbl"><thead><tr>' + (sel ? '<th><span class="dim">选</span></th>' : '') +
+      '<th>预览</th><th>文件</th><th>来自</th><th>审核记录</th><th>操作</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>'
     : '<p class="cmt-empty">' + esc(empty) + '</p>';
+  /**
+   * 批量表单：勾选 + 一次落同一个结论。复选框靠 form="attach-bulk" 跨行归到这张表里
+   * （每行的逐条审核表单在 td 里，checkbox 不能跟在里面，否则会一起提交成表单自己的一份 ids）。
+   */
+  const bulkForm = () => '<form class="inline" id="attach-bulk" method="post" action="/forum/admin/attachments/bulk">' +
+    '<input name="reason" maxlength="80" placeholder="拒绝理由（拒绝必填）" style="width:150px">' +
+    '<button class="btn btn-sm ok" type="submit" name="action" value="approve">✅ 批量通过</button>' +
+    '<button class="btn btn-sm danger" type="submit" name="action" value="reject">✖ 批量拒绝</button></form>';
   const content = `<div class="wrap">
   <h1>🖼 附件审核</h1>
   <p class="dim">共 ${fmtNum(stats.total)} 件 · 待审 ${fmtNum(stats.pending)}（还挂在帖子上的 ${fmtNum(stats.pending_live)}）· 已通过 ${fmtNum(stats.approved)} · 已拒绝 ${fmtNum(stats.rejected)} · 已隐藏 ${fmtNum(stats.hidden)} · 占用 ${fmtSize(stats.bytes)}（待审 ${fmtSize(stats.bytes_pending)}）</p>
@@ -423,11 +443,14 @@ export function attachAdminPage({ origin, user, stats = {}, pending = {}, reject
   <p><a class="btn" href="/forum/admin">← 回论坛管理</a> <a class="btn" href="/forum">论坛首页</a></p>
   <section class="sec"><div class="sec-head"><h2>待审队列</h2><span class="pill">${fmtNum(pending.total)} 件</span></div>
     <form class="inline" method="post" action="/forum/admin/attachments/auto"><button class="btn" type="submit">🤖 跑一遍自动规则</button></form>
+    <form class="inline" method="post" action="/forum/admin/attachments/gc"><button class="btn" type="submit">🧹 清理过期孤儿</button></form>
     <p class="dim">自动规则只拒不给通过：体积、类型、图片尺寸里有任何一条不合规才会自动拒，读不出尺寸的一律留在队列里等人工。</p>
-    ${table(itemsOf(pending).map(row), '待审队列是空的')}
+    <p class="dim">「清理过期孤儿」删的是 24 小时前上传、始终没挂到任何帖子上的待审附件（连同内容一起回收），挂过帖子的不动。</p>
+    ${itemsOf(pending).length ? '<p class="dim">勾上左边方框，再用下面的按钮批量落同一个结论：</p>' + bulkForm() : ''}
+    ${table(itemsOf(pending).map((a) => row(a, true)), '待审队列是空的', true)}
   </section>
   <section class="sec"><div class="sec-head"><h2>最近被拒</h2><span class="pill">${fmtNum(rejected.total)} 件</span></div>
-    ${table(itemsOf(rejected).map(row), '没有被拒的附件')}
+    ${table(itemsOf(rejected).map((a) => row(a)), '没有被拒的附件')}
   </section>
 </div>`;
   return layout({ origin, user, title: '附件审核', description: '论坛附件人工复核后台', path: '/forum/admin/attachments', content, noindex: true });

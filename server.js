@@ -2512,11 +2512,14 @@ app.post('/forum/admin/users/:id/mute', requireAdmin, (req, res) => {
 /* ---------- 附件审核（第十四批，与 /forum/admin 同一套权限） ---------- */
 
 /** 附件审核只认这几个错误码，别的按 default 处理（照 FORUM_ERR 归一的老规矩） */
-const ATTACH_ERR_CODES = ['not_found', 'bad_action', 'forbidden', 'reason_required'];
+const ATTACH_ERR_CODES = ['not_found', 'bad_action', 'forbidden', 'reason_required', 'none_selected'];
 
 /** 附件审核页的统一回跳：不复用 forumTo —— 那几个新码会被它归一成 default，翻不出人话 */
-function attachTo(res, ok, err) {
-  if (ok) return res.redirect(withQuery('/forum/admin/attachments', 'ok=' + encodeURIComponent(ok)));
+function attachTo(res, ok, err, n) {
+  if (ok) {
+    const p = withQuery('/forum/admin/attachments', 'ok=' + encodeURIComponent(ok));
+    return res.redirect(n === undefined ? p : withQuery(p, 'n=' + encodeURIComponent(String(n))));
+  }
   if (err) {
     const code = ATTACH_ERR_CODES.indexOf(String(err)) >= 0 ? String(err) : 'default';
     return res.redirect(withQuery('/forum/admin/attachments', 'err=' + encodeURIComponent(code)));
@@ -2540,8 +2543,44 @@ app.get('/forum/admin/attachments', requireAdmin, async (req, res, next) => {
       pending: await attachStore.listPending(attachments.ATTACH_REVIEW_RULES.queueLimit, 0),
       rejected: await attachStore.listRejected(30, 0),
       ok: String((req.query && req.query.ok) || ''),
-      err: String((req.query && req.query.err) || '')
+      err: String((req.query && req.query.err) || ''),
+      n: String((req.query && req.query.n) || '')
     }));
+  } catch (e) { next(e); }
+});
+
+/** 批量审核：勾一堆 id 落同一个结论（页面上的批量表单 POST 到这里） */
+app.post('/forum/admin/attachments/bulk', requireAdmin, async (req, res, next) => {
+  if (!attachStoreOk()) return attachTo(res, null, 'not_found');
+  try {
+    const b = req.body || {};
+    // urlencoded 下同名多值是数组；单个值 / JSON 里给字符串也吃下来
+    const raw = Array.isArray(b.ids) ? b.ids : (b.ids === undefined || b.ids === null ? [] : [b.ids]);
+    const ids = [];
+    for (const v of raw) {
+      const n = Number(String(v).trim()) || 0;
+      if (n > 0) ids.push(n);
+    }
+    const action = String(b.action || '');
+    const reason = String(b.reason || '').trim().slice(0, 80);
+    if (!ids.length) return attachTo(res, null, 'none_selected');
+    const r = await attachStore.moderateMany(ids, action, { moderatorId: req.user.id, reason });
+    if (r && r.error) return attachTo(res, null, r.error);
+    data.logAudit(req.user, 'attach.bulk', String(r.done),
+      (r.status === 'rejected' ? '批量拒绝' : '批量通过') + ' ' + r.done + ' 件（重复 ' + r.already + '，失败 ' + r.failed + '）' +
+      (reason && r.status === 'rejected' ? '：' + reason : ''));
+    attachTo(res, 'bulk', null, String(r.done));
+  } catch (e) { next(e); }
+});
+
+/** 过期清理：删 24h 前上传、始终没挂到帖子上的待审附件（连内容一起回收） */
+app.post('/forum/admin/attachments/gc', requireAdmin, async (req, res, next) => {
+  if (!attachStoreOk()) return attachTo(res, null, 'not_found');
+  try {
+    const r = await attachStore.gcOrphans();
+    data.logAudit(req.user, 'attach.gc', String(r.removed || 0),
+      '清掉 ' + (r.removed || 0) + ' 条孤儿待审附件，回收内容 ' + (r.purged || 0) + ' 件（cutoff ' + String(r.cutoff || '') + '）');
+    attachTo(res, 'gc', null, String(r.removed || 0));
   } catch (e) { next(e); }
 });
 

@@ -1,7 +1,7 @@
 # 路线图 · 下一步做什么
 
 > 状态截至 2026-12-13。10/20 那一轮把论坛、每日挑战、在线对战、排行榜、PWA、附件、推送铺了进来；
-> 之后陆续补完热度榜、SEO 收敛、CI、锁文件、DB 迁移版本化、导航页子域、限流与缓存观测。
+> 之后陆续补完热度榜、SEO 收敛、CI、锁文件、DB 迁移版本化、导航页子域、限流与缓存观测、附件批量审核与过期清理。
 > 下面「已落地」是这些内容的清单，「近期 / 中期 / 长期」是还没动的。
 
 ## 已落地（本轮）
@@ -16,6 +16,7 @@
 - **DB 迁移版本化**（`src/db.js` 的 `runSqlMigrations()` + `migrations/0014_sqlite_parity.sql`）：SQLite 侧也有 `schema_migrations`（name / checksum / applied_at），`migrate()` 结尾按文件名序执行 `migrations/*.sql` 里未记录的迁移；老库第一次见面只做**回填**（marked applied，绝不重跑 0012 那种整表重建），已应用的迁移文件被改动只报 `drift` 告警不重跑，`ALTER ... ADD COLUMN` 撞已存在的列时跳过。`0003_posts.sql` 补上漏掉的 `comments.parent_id`（否则全新库跑到 0012 必报 no such column）；新增 `0014_sqlite_parity.sql` 把此前只在代码里补的 7 张表 / 21 列 / 13 条索引补齐。`tools/schema-migrations-test.mjs`（39 条断言）逐表逐列逐索引比对「裸跑 migrations」与「`migrate()`」两条路径，两套 schema 从此不会漂。
 - **导航页补齐 fishport.cn 全量子域**：清单 9 → 14 个站点，新增「游戏服务器」分组；`mc.fishport.cn` / `test.fishport.cn` 只有 `_minecraft._tcp` 的 SRV 记录、浏览器打不开，所以渲染成「点一下复制地址」的 `button.pf-mc`（`mc` 字段而不是 `url`），JSON-LD 只写 description 不写 url。
 - **限流与缓存观测**（`GET /admin/ratelimit-stats`，`views.ratelimitAdminPage`）：把封禁缓存（`createBanCache.stats()`）、论坛热路径频控（`fguard.forumLimiterStats()`，按 `kind:scope` 摊平每个窗口）、榜单缓存（`createCache` / `redisLikeAdapter.stats()`）、论坛规则缓存（Worker 线 `forumRulesStats()`）、搜索后端熔断（搜索适配器的 `stats()`）与进程 uptime / RSS 汇成一页，每个组件都标 `backend` / `degraded` / `lastError`，命中率分母为 0 时显示「—」而不是 NaN。Express 与 Workers 两条线同形各挂一条路由（`need: 'admin'`），后台首页多了「运行观测 ›」入口。`tools/ratelimit-admin-test.mjs` 43 条断言把两线权限、六面板、空态与「数字真的跟着请求动」（`/rank` 打三次 → 2 命中 1 未命中）都跑一遍。
+- **附件批量审核与过期清理**（`POST /forum/admin/attachments/bulk` · `/gc`，两线同形）：`moderateMany(ids, action, opts)` 去重后逐条走 `moderate`，单条失败不打断整批（`done` / `already` / `failed` 三个计数分开），全批都失败才整体报错；拒绝必须带 `reason`（写进 `review_reason` 与审计 detail），仍是软删 + 隐藏、能翻案。`gcOrphans()` 只清 24 小时前上传、始终没挂到帖子上的 `pending` 行（连内容一起回收，`dropIfUnused` 保证被别的行引用的 key 不动）。审核页加了勾选框 + 批量表单 + 「🧹 清理过期孤儿」按钮，回跳带 `n=` 本次真处理件数。`tools/attach-admin-test.mjs` 56 条断言（Express + Worker 各一遍）：两线渲染、批量通过与拒绝、重复提交幂等、混批与坏 action、24h 孤儿清理、权限、审计落库。顺带修掉一个真 bug：四处 `attachTo(res, ok, err, n)` 成功调用只传了 3 个参数，件数落进 `err` 槽，`n=` 从来没进过重定向。
 - **worker/ 与主站对齐 + 静态导出带上热度榜**（原「近期」第 2、3 项，已落地）：`worker/app.js` 已 import `rankHotGames`（`src/hot-score.js`）并挂 `GET /hot`（`pageHot`）与 `GET /api/hot`（`apiHot`，注释写明「与 Node 版同构」）；`tools/build-pages.mjs` 导出时用 `hot.hotGames({ limit: 20 })` 直接产出 `hot.html`，PWA 预缓存里也有这一页。
 
 ## 近期（下一两个迭代）
@@ -28,7 +29,6 @@
 ## 中期
 
 - **搜索后端**：`meiliBackend` / `sqlBackend` 已有适配层与测试，缺的是后台索引重建的定时任务与失败回退策略。
-- **附件审核**：`attachAdminPage` 与 `ATTACH_REVIEW_DDL` 已就位，缺批量审核与过期清理。
 
 ## 长期
 
@@ -39,7 +39,7 @@
 ## 怎么验收这一轮
 
 ```bash
-node tools/test-all.mjs                 # 47 组全跑（unit + 两线端到端 + 真起服务）
+node tools/test-all.mjs                 # 48 组全跑（unit + 两线端到端 + 真起服务）
 node src/seed.js --force                # 23 款游戏、39 张表
 PORT=3000 node server.js &
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/hot        # 200
@@ -48,6 +48,7 @@ curl -s http://127.0.0.1:3000/robots.txt | head -3                        # User
 curl -s http://127.0.0.1:3000/sitemap.xml | head -c 60                    # <?xml ...<urlset
 node tools/ratelimit-admin-test.mjs     # /admin/ratelimit-stats：43 条断言
 node tools/schema-migrations-test.mjs   # 迁移版本表与两套 schema 的比对：39 条断言
+node tools/attach-admin-test.mjs        # 附件批量审核与过期清理：56 条断言（两线）
 ```
 
 注意：`play_logs` 为空时热度榜所有数字都是 0、trend 全是 `flat`，这是**预期行为**——想看真实排名就先玩几把，或 `node tools/seed-play-logs.mjs`（如需，待补）。

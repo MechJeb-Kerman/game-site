@@ -759,6 +759,44 @@ function makeStore(cfg) {
   }
 
   /**
+   * 批量审核：对一串 id 落同一个结论。逐条走 moderate（同一条规则、同一条幂等），
+   * 单条失败（not_found 之类）不打断整批，只记进 failed —— 勾选里混进已经被别人处理过的行是常态。
+   * 返回 { ok, action, status, done, already, failed, ids, errors }：done 是真正改了状态的条数。
+   */
+  async function moderateMany(ids, action, opts) {
+    const o = opts || {};
+    const list = Array.isArray(ids) ? ids : [];
+    const clean = [];
+    for (let i = 0; i < list.length; i++) {
+      const n = normId(list[i]);
+      if (n && clean.indexOf(n) < 0) clean.push(n);
+    }
+    const raw = String(action === undefined || action === null ? '' : action).trim().toLowerCase();
+    const want = ATTACH_REVIEW_ACTION[raw] || (raw === 'approved' ? ATTACH_REVIEW.APPROVED : '') || (raw === 'rejected' ? ATTACH_REVIEW.REJECTED : '');
+    if (!want) return { ok: false, status: '', error: 'bad_action', hint: 'action 只认 approve / reject（收到 ' + (raw || '空') + '）', done: 0, already: 0, failed: 0, ids: clean, errors: [] };
+    if (!clean.length) return { ok: false, status: '', error: 'none_selected', hint: '一件都没勾：批量操作要带 ids', done: 0, already: 0, failed: 0, ids: [], errors: [] };
+    let done = 0;
+    let already = 0;
+    let failed = 0;
+    const errors = [];
+    for (let i = 0; i < clean.length; i++) {
+      const r = await moderate(clean[i], want, o);
+      if (r && r.error) {
+        failed += 1;
+        errors.push({ id: clean[i], error: r.error });
+        continue;
+      }
+      if (r && r.already) already += 1;
+      else done += 1;
+    }
+    if (!done && failed && failed === clean.length) {
+      // 全都失败：把第一条的错误码交上去，页面能翻出人话
+      return { ok: false, status: '', error: String((errors[0] && errors[0].error) || 'not_found'), done: 0, already: already, failed: failed, ids: clean, errors: errors };
+    }
+    return { ok: true, status: want, action: want, done: done, already: already, failed: failed, ids: clean, errors: errors, error: '' };
+  }
+
+  /**
    * 审核口径的统计（各状态计数与体积）。**不是** stats()：那个被冻结断言同步调用、字段不能动，
    * 所以审核统计另开一个 async 方法，别去改 stats()。
    * pending 含「已软删但审核还没结论」的行；pending_live 才是队列口径。
@@ -887,6 +925,7 @@ function makeStore(cfg) {
     listPending: listPending,
     listRejected: listRejected,
     moderate: moderate,
+    moderateMany: moderateMany,
     moderationStats: moderationStats,
     autoReview: autoReview,
     classify: classify,

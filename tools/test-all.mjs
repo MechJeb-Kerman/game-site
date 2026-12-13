@@ -34,6 +34,7 @@ const SUITES = [
   ['ratelimit', 'ratelimit-test.mjs', '限流令牌桶'],
   ['ratelimit-shared', 'ratelimit-shared-test.mjs', '跨实例共享限流'],
   ['attachments', 'attachments-test.mjs', '附件审核'],
+  ['attach-admin', 'attach-admin-test.mjs', '附件批量审核与过期清理'],
   ['attachment-store', 'attachment-store-test.mjs', '附件存储'],
   ['attachments-queue', 'offline-queue-test.mjs', '离线投稿队列（纯函数部分）'],
   ['daily-reward', 'daily-reward-test.mjs', '每日挑战奖励'],

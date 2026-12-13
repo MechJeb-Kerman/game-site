@@ -101,7 +101,7 @@ pnpm start                                               # 或 pnpm dev（--watc
 
 不想碰控制台也能开推送：设 `PUSH_AUTO_KEYS=1`（认 `1` / `on` / `true` / `yes`，默认关），第一次访问 `/api/push/key` 或发第一条通知时，服务端现生成一对 P-256 键写进 `push_keys` 表（`public` / `private` / `subject` 三行），之后公私钥都从库里读——环境变量不用配，控制台也不用填。规则是「环境变量优先」：三件套一旦给了 env 就用 env（`resolveVapid` 先看 env），自举只是兜底，不会覆盖手工配置；开关关着时行为和没有这个功能完全一样（一个 SQL 都不查）。密钥只在服务端参与签名，下发给浏览器的仍然只有 `/api/push/key` 那支公钥；库里被写坏（长度不对）就自动当没配置降级，不会拿坏键去签。
 
-想给论坛附件换存储后端：`ATTACH_STORE=local`（默认，落 `data/attachments/`）或 `ATTACH_STORE=s3` 走任意 S3 兼容端点，配 `S3_ENDPOINT` / `S3_BUCKET` / `S3_REGION` / `S3_ACCESS_KEY` / `S3_SECRET_KEY`，对外地址用 `S3_PUBLIC_BASE`（或 `ATTACH_PUBLIC_BASE`）、预签 URL 有效期 `S3_URL_TTL`（默认 3600 秒）、路径风格寻址 `S3_PATH_STYLE=1`；缺配置或写了不认识的取值会回落 `local` 并打一行日志（密钥不进日志），Worker 侧同一套配置走 `objectStoreFor(env, cfg)`。图片附件的自动规则与人工复核都在 `/forum/admin/attachments`：「🤖 跑一遍自动规则」只做「拒」，通过与否留给人工（`pending` 不挡展示，`reject` 是软删 + 隐藏且能翻案）。
+想给论坛附件换存储后端：`ATTACH_STORE=local`（默认，落 `data/attachments/`）或 `ATTACH_STORE=s3` 走任意 S3 兼容端点，配 `S3_ENDPOINT` / `S3_BUCKET` / `S3_REGION` / `S3_ACCESS_KEY` / `S3_SECRET_KEY`，对外地址用 `S3_PUBLIC_BASE`（或 `ATTACH_PUBLIC_BASE`）、预签 URL 有效期 `S3_URL_TTL`（默认 3600 秒）、路径风格寻址 `S3_PATH_STYLE=1`；缺配置或写了不认识的取值会回落 `local` 并打一行日志（密钥不进日志），Worker 侧同一套配置走 `objectStoreFor(env, cfg)`。图片附件的自动规则与人工复核都在 `/forum/admin/attachments`：「🤖 跑一遍自动规则」只做「拒」，通过与否留给人工（`pending` 不挡展示，`reject` 是软删 + 隐藏且能翻案）。队列积得多时用**勾选框批量落同一个结论**（`/bulk`，拒绝仍要填理由，重复命中的只计数不报错），`/gc` 一键清掉 24 小时前还没挂到帖子上的孤儿（连内容一起回收，被别的行引用的内容不动）。
 
 想让 OG 位图不再现场栅格化：`pnpm gen:og` 会按当前棋谱 / 每日挑战 / 个人主页把 PNG 预生成到 `public/og/` 并写一份清单，服务端命中清单就直接发文件（启动日志里 `[og] 预生成命中 7/7 张`），`OG_PREGEN=0` 关掉、`OG_PREGEN_ROOT` 换目录，`pnpm gen:og --check` 只比对不写（0 一致 / 1 有差异 / 2 缺清单），`pnpm test:og-warm` 是它的验收。产物**不进仓库**（`.gitignore` 里放掉了 `public/og/`）——它随库里的棋谱 / 主页 / 每日题变，本机生成即可；目录缺失 / 清单坏了 / 尺寸不符都静默回落现场渲染，永远不 500。
 
@@ -114,7 +114,7 @@ pnpm start                                               # 或 pnpm dev（--watc
 ```
 game-site/
 ├── server.js            Express 入口：安全头、静态目录、页面路由、API、登录守卫
-├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay / test:db-migrations / test:ratelimit-admin
+├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay / test:db-migrations / test:ratelimit-admin / test:attach-admin
 ├── data/games.db        SQLite 数据库（首次启动自动生成）
 ├── src/
 │   ├── db.js            数据库连接、PRAGMA、建表与索引，以及 migrations/ 版本表执行器（runSqlMigrations）
@@ -201,6 +201,7 @@ game-site/
 │   ├── search-fallback-test.mjs 搜索降级集成测试 38 项：起假 Meilisearch（正常 / 500 / 拒连 / 挂住），真跑主后端命中与超时熔断回落（pnpm test:search）
 │   ├── worker-search-test.mjs   同上换成直接调 Worker 的 fetch 与 D1 私有库（pnpm test:worker-search）
 │   ├── attachments-test.mjs     论坛附件 234 项：校验规则 / fs 与 d1 两驱动（去重 / 认领 / 软删 / 孤儿回收）/ multipart 原始字节 / /ugc/a/:id 响应（pnpm test:attachments）
+│   ├── attach-admin-test.mjs    附件批量审核与过期清理 56 项：两线渲染 / 批量通过与批量拒绝（必填理由）/ 重复提交幂等 / 混批与坏 action / 24h 孤儿清理 / 权限 / 审计落库（pnpm test:attach-admin）
 │   ├── daily-streak-test.mjs    每日挑战 256 项：打卡与连续天数 / 全勤日历 / 补做窗口 / 月度全勤，Express 与 Workers 各跑一遍（pnpm test:daily）
 │   ├── elo-test.mjs             天梯 Elo 五段：纯函数与 K 分档 / 真 play-store 结算与榜单 / Express 线端到端 / Workers 线端到端 / 两条线同题同解（pnpm test:elo）
 │   ├── forum-tags-test.mjs      主题标签与精华 / 置顶：两条线各跑同一套断言，建表走各自正式入口（pnpm test:tags）
@@ -345,6 +346,8 @@ game-site/
 | POST | `/forum/admin/users/mute` · `/users/:id/mute` | 按用户名或 id 禁言 / 解禁（`minutes=0` 即解除，最长 365 天）（需 admin） |
 | GET | `/forum/admin/attachments` | 附件复核队列：待审 / 已拒两栏 + 存储与队列统计，「🤖 跑一遍自动规则」与逐条通过 / 拒绝都在这一页（需 admin） |
 | POST | `/forum/admin/attachments/auto` | 对队里所有待审图片跑一遍自动规则（只拒不放行）（需 admin） |
+| POST | `/forum/admin/attachments/bulk` | **批量复核**：`ids` 可多值（同名重复提交），`action=approve|reject`，拒绝必须带 `reason`；重复命中的件只计数不报错，混批时能通过的那几件照常落结论，回跳带 `n=` 本次真处理件数（需 admin） |
+| POST | `/forum/admin/attachments/gc` | 过期清理：删 24 小时前上传、始终没挂到帖子上的 `pending` 附件（连内容一起回收），回跳带 `n=` 清掉条数；重跑为 0（需 admin） |
 | POST | `/forum/admin/attachments/:id/review` | 人工复核一条附件：`action=approve` 或 `action=reject` + 可选理由；`reject` 是软删 + 隐藏，通过时能翻案（需 admin） |
 | GET | `/covers/<slug>.svg` | 23 款游戏的**静态封面**（`public/covers/`，`pnpm gen:covers` 生成；卡片 / 排行榜小图 / 首页 hero 都用它，缓存 7 天） |
 | GET | `/cover/:slug.svg` | 动态封面图（现在只剩 SEO 的 `og:image` 在用） |

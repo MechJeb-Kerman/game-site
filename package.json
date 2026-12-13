@@ -64,6 +64,7 @@
     "test:outbox-report": "node tools/mail-report-test.mjs",
     "test:mail-admin": "node tools/mail-admin-test.mjs",
     "test:ratelimit-admin": "node tools/ratelimit-admin-test.mjs",
+    "test:attach-admin": "node tools/attach-admin-test.mjs",
     "test:push": "node tools/push-test.mjs",
     "test:push-wiring": "node tools/push-wiring-test.mjs",
     "test:rewards": "node tools/daily-reward-test.mjs",

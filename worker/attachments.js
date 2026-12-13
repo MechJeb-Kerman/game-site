@@ -231,6 +231,20 @@ export async function moderateAttachment(db, id, action, opts) {
 }
 
 /**
+ * 批量审核：对一串 id 落同一个结论（逐条走 moderate，单条失败不打断整批）。
+ * @param {object} db D1 绑定（env.DB）
+ * @param {number[]} ids 附件 id 列表（重复与非法值会被剔掉）
+ * @param {'approve'|'reject'} action 同 moderateAttachment
+ * @param {{moderatorId:number,reason?:string,at?:string}} opts 同 moderateAttachment
+ * @returns {Promise<{ok:true,status:string,action:string,done:number,already:number,failed:number,ids:number[],errors:{id:number,error:string}[],error:string}|{ok:false,status:string,error:string,hint?:string}>}
+ */
+export async function moderateAttachmentsBulk(db, ids, action, opts) {
+  const store = storeOf(db);
+  if (!store) return noStore();
+  return store.moderateMany(ids, action, opts || {});
+}
+
+/**
  * 审核台账：各状态计数与体积（stats() 是驱动计数、形状被锁死，审核统计另开这一个）。
  * @returns {Promise<{ok:true,driver:string,total:number,live:number,pending:number,pending_live:number,
  *   approved:number,rejected:number,hidden:number,bytes:number,bytes_pending:number,
