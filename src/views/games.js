@@ -459,6 +459,21 @@ export function changelogPage({ origin, user = null }) {
   return layout({ origin, user, title: '更新说明', description: '站点更新记录：从 git 提交历史生成', path: '/changelog', content });
 }
 
+/** 复制服务器地址：剪贴板拿不到就退化成选中地址那行，让人手动 Ctrl+C
+    （样式在 public/css/style.css 的 .pf-item-mc / .pf-mc，跟着压缩产物一起走） */
+const PORTAL_MC_JS = '<script>' +
+  'function pfCopy(b){' +
+  'var v=b.getAttribute("data-copy")||"";' +
+  'var g=b.querySelector(".pf-copy");var o=g?g.textContent:"复制";' +
+  'function ok(){if(!g)return;g.textContent="已复制";b.classList.add("copied");' +
+  'setTimeout(function(){g.textContent=o;b.classList.remove("copied")},1400)}' +
+  'function pick(){try{var r=document.createRange();r.selectNodeContents(b.querySelector(".pf-host"));' +
+  'var s=window.getSelection();s.removeAllRanges();s.addRange(r);' +
+  'if(g){g.textContent="手动复制";setTimeout(function(){g.textContent=o},1800)}}catch(e){}}' +
+  'if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(v).then(ok,pick)}else{pick()}' +
+  'return false}' +
+  '</script>';
+
 /** fishport.cn 的门户：所有子域的一页导航。
     数据是 src/sites.js 那份清单，三条线（Express / Workers+D1 / 静态导出）共用。
     走 chrome:'none' 自带页头页脚——这一页挂的是 fishport.cn 的牌子，套游戏站的搜索框与分类导航
@@ -467,18 +482,31 @@ export function portalPage({ origin = '', user = null }) {
   const groups = groupedSites();
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   const cards = groups.map((g) => {
-    const items = g.items.map((s) =>
-      '<li class="pf-item" style="--a:' + esc(s.accent || '#6366f1') + ';--b:' + esc(s.accent2 || '#8b5cf6') + '">' +
+    const items = g.items.map((s) => {
+      const style = ' style="--a:' + esc(s.accent || '#6366f1') + ';--b:' + esc(s.accent2 || '#8b5cf6') + '"';
+      const head = '<span class="pf-ico" aria-hidden="true">' + esc(s.emoji || '🌐') + '</span>' +
+        '<span class="pf-body">' +
+          '<span class="pf-name">' + esc(s.name) + '</span>' +
+          '<span class="pf-host">' + esc(s.host) + '</span>' +
+          '<span class="pf-desc">' + esc(s.desc || '') + '</span>' +
+        '</span>';
+      // 游戏服务器没有 http 入口：渲染成「点一下复制地址」的按钮，不做跳转
+      if (s.mc) {
+        return '<li class="pf-item pf-item-mc"' + style + '>' +
+          '<button type="button" class="pf-link pf-mc" data-copy="' + esc(s.mc) + '"' +
+            ' title="点击复制服务器地址：' + esc(s.mc) + '" onclick="return pfCopy(this)">' +
+            head +
+            '<span class="pf-go pf-copy" aria-hidden="true">复制</span>' +
+          '</button>' +
+        '</li>';
+      }
+      return '<li class="pf-item"' + style + '>' +
         '<a class="pf-link" href="' + esc(siteUrl(s)) + '" target="_blank" rel="noopener">' +
-          '<span class="pf-ico" aria-hidden="true">' + esc(s.emoji || '🌐') + '</span>' +
-          '<span class="pf-body">' +
-            '<span class="pf-name">' + esc(s.name) + '</span>' +
-            '<span class="pf-host">' + esc(s.host) + '</span>' +
-            '<span class="pf-desc">' + esc(s.desc || '') + '</span>' +
-          '</span>' +
+          head +
           '<span class="pf-go" aria-hidden="true">↗</span>' +
         '</a>' +
-      '</li>').join('');
+      '</li>';
+    }).join('');
     return '<section class="pf-group">' +
       '<div class="sec-head"><h2>' + esc(g.group) + '</h2><span class="dim">' + g.items.length + ' 个</span></div>' +
       '<ul class="pf-list">' + items + '</ul>' +
@@ -499,7 +527,8 @@ export function portalPage({ origin = '', user = null }) {
     '<p class="pf-sub">这个域名下能打开的东西都在这里：共 ' + total + ' 个站点，点卡片直接过去。</p>' +
   '</div>' +
   '<div class="wrap pf-main">' + cards +
-    '<p class="pf-note">邮件（send / rsend）与 Minecraft（mc）这类只给程序用的解析记录不在这里。<br>' +
+    '<p class="pf-note">邮件（send / rsend）这类只给程序用的解析记录不在这里；' +
+    '游戏服务器不给 http 入口，点卡片复制地址，粘进客户端就能进。<br>' +
     '要加一个，改仓库 <code>src/sites.js</code> 的清单，三条线一起生效。</p>' +
   '</div>' +
   '<footer class="pf-ftr"><div class="wrap">' +
@@ -507,6 +536,7 @@ export function portalPage({ origin = '', user = null }) {
     '<p class="ftr-links"><a href="/privacy">隐私政策</a><span>·</span><a href="/terms">用户协议</a>' +
       '<span>·</span><a href="/changelog">更新说明</a></p>' +
   '</div></footer>' +
+  PORTAL_MC_JS +
   '</div>';
 
   return layout({
@@ -519,12 +549,13 @@ export function portalPage({ origin = '', user = null }) {
       '@type': 'ItemList',
       name: 'fishport.cn 导航',
       url: origin + '/nav',
-      itemListElement: groups.reduce((acc, g) => acc.concat(g.items), []).map((s, i) => ({
-        '@type': 'ListItem',
-        position: i + 1,
-        name: s.name,
-        url: siteUrl(s)
-      }))
+      // 游戏服务器没有 http 入口（只有 SRV 记录）：不写 url，免得结构化数据把 https://mc.* 当成能打开的页面
+      itemListElement: groups.reduce((acc, g) => acc.concat(g.items), []).map((s, i) => {
+        const item = { '@type': 'ListItem', position: i + 1, name: s.name };
+        if (s.mc) item.description = 'Minecraft 服务器地址：' + s.mc;
+        else item.url = siteUrl(s);
+        return item;
+      })
     }
   });
 }

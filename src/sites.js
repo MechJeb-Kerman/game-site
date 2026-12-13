@@ -1,12 +1,14 @@
 /**
  * fishport.cn 的站点清单 —— 导航页（/nav，以及 fishport.cn / www.fishport.cn 的首页）唯一的数据源。
  *
- * 这里写的是「人能打开的站点」，不是 DNS 记录：邮件（send / rsend / resend._domainkey）、
- * Minecraft 的 SRV 之类的解析记录不导航，因此不在这里（2026-10-18 用户明确：mc 与 send、rsend 不导航）。
+ * 邮件（send / rsend / resend._domainkey）这类只给程序用的解析记录仍然不导航；
+ * Minecraft 服务器从 2026-11-05 起进导航（用户要求「把所有与 fishport.cn 相关的加到导航页」），
+ * 走 mc 字段而不是 url —— 卡片点一下复制服务器地址，不做跳转（mc:// 在浏览器里没用）。
  * Express（server.js）、Workers+D1（worker/app.js）与静态导出（tools/build-pages.mjs）三条线共用这一份，
  * 加一个子域只改这个文件。
  *
  * 字段：host 必须与 DNS 里真实存在、真能打开的地址一致；url 省略时按 https://<host>/ 拼；
+ * mc 给了就渲染成「复制地址」卡片而不是链接（值是玩家该粘进客户端的那串地址）；
  * group 决定卡片分组；desc 一句话说清是什么（宁可朴素，也别编）。
  */
 
@@ -33,6 +35,15 @@ export const SITES = [
     desc: '社区板块与主题讨论，带审核队列、限流与举报处理'
   },
   {
+    group: '主站',
+    host: 'hbm.fishport.cn',
+    name: 'HBMTech 教程',
+    emoji: '☢️',
+    accent: '#ffd23f',
+    accent2: '#4ade80',
+    desc: '从铀矿到核武：Paper 1.21.11 核工业插件完整教程（带全文搜索）'
+  },
+  {
     group: '自建服务',
     host: 'dsh.fishport.cn',
     name: 'DeepSeek Harness',
@@ -49,6 +60,24 @@ export const SITES = [
     accent: '#f59e0b',
     accent2: '#ef4444',
     desc: 'dsh-gov-portal 政务门户：把 DSH 的表单与任务搬到网页上（有访问密钥）'
+  },
+  {
+    group: '自建服务',
+    host: 'map.fishport.cn',
+    name: '动态地图',
+    emoji: '🗺️',
+    accent: '#84cc16',
+    accent2: '#22c55e',
+    desc: 'Minecraft 服务器的实时地图（dynmap）：看谁在线、机器建在哪'
+  },
+  {
+    group: '自建服务',
+    host: 'op.fishport.cn',
+    name: 'op 面板',
+    emoji: '🛠️',
+    accent: '#a855f7',
+    accent2: '#6366f1',
+    desc: '运营面板（Next.js 单页应用）'
   },
   {
     group: '应用',
@@ -94,11 +123,31 @@ export const SITES = [
     accent: '#64748b',
     accent2: '#94a3b8',
     desc: '自建主机上的服务（nginx）'
+  },
+  {
+    group: '游戏服务器',
+    host: 'mc.fishport.cn',
+    name: 'Minecraft 正式服',
+    emoji: '⛏️',
+    accent: '#22c55e',
+    accent2: '#84cc16',
+    mc: 'mc.fishport.cn',
+    desc: 'HBM 核工业正式服（1.21.11），点一下复制地址'
+  },
+  {
+    group: '游戏服务器',
+    host: 'test.fishport.cn',
+    name: 'Minecraft 测试服',
+    emoji: '🧪',
+    accent: '#0ea5e9',
+    accent2: '#22d3ee',
+    mc: 'test.fishport.cn',
+    desc: '插件改动先在这里验证：同版本、独立存档'
   }
 ];
 
 /** 卡片分组顺序；不在表里的分组排到最后 */
-export const GROUP_ORDER = ['主站', '自建服务', '应用', '自建主机'];
+export const GROUP_ORDER = ['主站', '自建服务', '应用', '自建主机', '游戏服务器'];
 
 export function siteUrl(s) {
   return s.url || ('https://' + s.host + '/');

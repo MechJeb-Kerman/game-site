@@ -2864,8 +2864,8 @@ const PWA_SW = `/* 趣玩小游戏 Service Worker —— 保守策略 + 真离�
  */
 
 /* PRECACHE:BEGIN —— 本块由 tools/gen-precache.mjs 生成，不要手改（跑 node tools/gen-precache.mjs 刷新） */
-/* 44 条 · 1049.6 KB · 最大单文件 93.0 KB */
-const PRECACHE_VERSION = 'p1-63f590545f00';
+/* 44 条 · 1051.2 KB · 最大单文件 93.0 KB */
+const PRECACHE_VERSION = 'p1-d7375dce0dd6';
 const PRECACHE_FALLBACK = [
   '/',
   '/games/2048/index.html',

@@ -212,7 +212,7 @@ ${noindex ? '<meta name="robots" content="noindex,follow">' : ''}
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="${asset('/static/css/style.css?v=11')}">
+<link rel="stylesheet" href="${asset('/static/css/style.css?v=12')}">
 ${preload}${ld}${STATIC_MODE ? '' : pwaRegisterScript()}
 <script>try{if(localStorage.getItem('railOff')==='1')document.documentElement.classList.add('rail-off')}catch(e){}</script>
 </head>
@@ -222,8 +222,8 @@ ${bare ? '' : pageRail()}
 ${bare ? '' : header(user)}
 <main id="main">${content}</main>
 ${bare ? '' : footer()}
-<script src="${asset((STATIC_MODE ? '/static/js/app-static.js' : '/static/js/app.js') + '?v=11')}" defer></script>
-<script src="${asset('/static/js/offline-wire.js?v=11')}" defer></script>
+<script src="${asset((STATIC_MODE ? '/static/js/app-static.js' : '/static/js/app.js') + '?v=12')}" defer></script>
+<script src="${asset('/static/js/offline-wire.js?v=12')}" defer></script>
 </body>
 </html>`;
 }

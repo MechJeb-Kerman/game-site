@@ -101,12 +101,18 @@ async function main() {
   console.log('--- 导航页（fishport.cn 门户） ---');
   r = await req('/nav');
   ok('/nav 200 且是 fishport.cn 导航页', r.status === 200 && r.text.includes('fishport.cn 导航'), r.status);
-  ok('导航页列出清单里全部 ' + SITES.length + ' 个子域（含外链）',
-    SITES.every((s) => r.text.includes('https://' + s.host + '/')), '');
-  ok('导航页每张卡片都有名称与说明', (r.text.match(/class="pf-link"/g) || []).length === SITES.length &&
-    (r.text.match(/class="pf-desc"/g) || []).length === SITES.length, '');
-  ok('导航页不给邮件与 Minecraft 出链接（用户明确排除 mc / send / rsend；正文里提到它们不算）',
-    !/(href="https:\/\/)?(send|rsend|mc)\.fishport\.cn/.test(r.text), '');
+  const linkSites = SITES.filter((s) => !s.mc);
+  const mcSites = SITES.filter((s) => s.mc);
+  ok('导航页给全部 ' + linkSites.length + ' 个网站出 https 直链',
+    linkSites.every((s) => r.text.includes('href="https://' + s.host + '/"')), '');
+  ok('导航页给 ' + mcSites.length + ' 个游戏服务器出复制卡片、不出 http 链接（mc.* 只有 SRV 记录，打不开）',
+    mcSites.every((s) => r.text.includes('data-copy="' + s.mc + '"') &&
+      !r.text.includes('href="https://' + s.host + '/"')), '');
+  ok('导航页每张卡片都有名称与说明', (r.text.match(/class="pf-link/g) || []).length === SITES.length &&
+    (r.text.match(/class="pf-desc"/g) || []).length === SITES.length,
+    'pf-link=' + (r.text.match(/class="pf-link/g) || []).length + ' pf-desc=' + (r.text.match(/class="pf-desc"/g) || []).length);
+  ok('导航页不给邮件出链接（用户明确排除 send / rsend；正文里提到它们不算）',
+    !/(href="https:\/\/)?(send|rsend)\.fishport\.cn/.test(r.text), '');
   ok('sitemap 收录 /nav', (await req('/sitemap.xml')).text.includes('/nav'), '');
   r = await reqHost('/', 'fishport.cn');
   ok('Host=fishport.cn 的 / 直接是导航页', r.status === 200 && r.text.includes('fishport.cn 导航'), r.status);

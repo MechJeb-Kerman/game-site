@@ -433,9 +433,14 @@ const TARGETS = [
   },
   {
     /* 导航页：门户主机（fishport.cn / www）的根路径直接渲染它，这里走同一条渲染路径（/nav）。
-       卡片必须全是外站 https 直链，mc / send / rsend 不出现在链接里。 */
+       网站卡片必须全是外站 https 直链，send / rsend 不出现在链接里；
+       Minecraft 服务器卡片是 button（点一下复制地址），不能有 href、要带 data-copy 与复制提示。 */
     n: 'nav', w: 1180, h: 1000, u: BASE + '/nav',
     js: "(function(){" +
+        " var mcs = [].slice.call(document.querySelectorAll('button.pf-mc'));" +
+        " if (mcs.length < 2) throw new Error('游戏服务器卡片太少：' + mcs.length);" +
+        " if (!mcs.every(function(b){ return !b.getAttribute('href') && /\.fishport\.cn$/.test(b.getAttribute('data-copy') || ''); })) throw new Error('游戏服务器卡片带了 href 或没有可复制地址');" +
+        " if (!mcs.every(function(b){ return b.querySelector('.pf-copy'); })) throw new Error('游戏服务器卡片没有复制提示');" +
         " var links = [].slice.call(document.querySelectorAll('a.pf-link'));" +
         " if (links.length < 5) throw new Error('导航卡片太少：' + links.length);" +
         " var hosts = links.map(function(a){ return a.href.replace(/^https:\\/\\//, '').replace(/\\/$/, ''); });" +
@@ -444,7 +449,7 @@ const TARGETS = [
         " if (!links.every(function(a){ return a.target === '_blank' && a.rel.indexOf('noopener') >= 0; })) throw new Error('导航卡片不是新窗口外链');" +
         " var groups = [].slice.call(document.querySelectorAll('.pf-group h2')).map(function(h){ return h.textContent.trim(); });" +
         " if (!groups.length) throw new Error('导航页没有分组');" +
-        " return { cards: links.length, hosts: hosts, groups: groups }; })()"
+        " return { cards: links.length, mc: mcs.length, hosts: hosts, groups: groups }; })()"
   },
   {
     n: 'game-gomoku', w: 640, h: 720, u: BASE + '/games/gomoku/index.html',
