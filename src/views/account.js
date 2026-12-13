@@ -1,4 +1,5 @@
 import { SITE, UPLOAD_LABEL, esc, fmtNum, gameGrid, layout, section } from './core.js';
+import { appealKindLabel, appealStatusLabel } from '../appeals.js';
 
 export function authCard({ origin, user, title, heading, sub, body, path }) {
   return layout({
@@ -110,7 +111,7 @@ export const TERMS_SECTIONS = [
     '投稿的单文件 HTML 游戏会保存在本站、在隔离环境中试玩（沙箱不允许它读取本站数据）。游戏上架即表示你授权本站免费展示、缓存并向访客提供试玩；下架或彻底删除后该授权终止，服务器日志与备份可能再短期保留一段时间。请只在游戏里放游戏本身，不要放隐私数据或密钥。'
   ] },
   { h: '5. 我们保留的权利', p: [
-    '站长可以审核、下架或彻底删除任何游戏、评论与投稿，也可以封禁违规账号（封禁会在账号页给出理由，封禁后无法登录）。发现误判可以发邮件申诉。'
+    '站长可以审核、下架或彻底删除任何游戏、评论与投稿，也可以封禁违规账号（封禁会在账号页给出理由，封禁后无法登录）。发现误判可以在「内容申诉」页提交申诉（不需要登录），站长处理后会给出结论和理由。'
   ] },
   { h: '6. 举报与处理', p: [
     '游戏详情页与评论区都可以举报（垃圾广告、辱骂攻击、剧透、其他），同一人对同一条内容只计一次，处理结果在站长后台留档。'
@@ -214,7 +215,7 @@ export function accountBadge(b) {
     (b.done ? '' : ' style="opacity:.45"') + '>' + b.icon + ' ' + esc(b.name) + (b.done ? '' : ' <b>' + b.now + '/' + b.need + '</b>') + '</span>';
 }
 
-export function accountPage({ origin, user, providers = [], links = [], notice = '', error = '', devLink = '', profile = null }) {
+export function accountPage({ origin, user, providers = [], links = [], notice = '', error = '', devLink = '', profile = null, appeals = [] }) {
   const okMsg = ACCOUNT_OK[notice] || '';
   const errMsg = ACCOUNT_ERR[error] || '';
   const devBox = devLink
@@ -234,6 +235,16 @@ export function accountPage({ origin, user, providers = [], links = [], notice =
         '<button class="btn btn-sm danger" type="submit">解绑</button></form></li>'
       ).join('') + '</ul>'
     : '<p class="dim">还没有绑定任何第三方账号</p>';
+
+  const appealsBox = appeals && appeals.length
+    ? '\n    <section class="acct-sec">\n      <h2>我的申诉 <small>' + appeals.length + ' 条</small></h2>\n' +
+      '<ul class="ap-list">' + appeals.map((a) =>
+        '<li class="ap-row"><b>#' + a.id + ' ' + esc(appealStatusLabel(a.status)) + '</b>' +
+        ' <span class="dim">' + esc(appealKindLabel(a.kind)) + ' · ' + esc(String(a.created_at || '').slice(0, 16)) + '</span>' +
+        (a.reply ? '<div class="ap-reply">📩 ' + esc(a.reply) + '</div>' : '') + '</li>'
+      ).join('') + '</ul>' +
+      '<p class="dim"><a href="/appeal">查看或再提一条申诉 ›</a></p>\n    </section>'
+    : '';
 
   const body = `
     ${okMsg ? '<p class="auth-ok">✅ ' + esc(okMsg) + '</p>' : ''}
@@ -276,6 +287,8 @@ export function accountPage({ origin, user, providers = [], links = [], notice =
       <div class="chips">${profile.badges.map(accountBadge).join('')}</div>
       <p class="dim"><a href="/u/${encodeURIComponent(user.username)}">看我的个人主页 ›</a></p>
     </section>` : ''}
+
+    ${appealsBox}
 
     <section class="acct-sec">
       <h2>账号信息</h2>

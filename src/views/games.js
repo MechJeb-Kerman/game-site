@@ -534,7 +534,7 @@ export function portalPage({ origin = '', user = null }) {
   '<footer class="pf-ftr"><div class="wrap">' +
     '<p class="ftr-note">' + esc(SITE.name) + ' · ' + esc(SITE.tagline) + '</p>' +
     '<p class="ftr-links"><a href="/privacy">隐私政策</a><span>·</span><a href="/terms">用户协议</a>' +
-      '<span>·</span><a href="/changelog">更新说明</a></p>' +
+      '<span>·</span><a href="/appeal">内容申诉</a><span>·</span><a href="/changelog">更新说明</a></p>' +
   '</div></footer>' +
   PORTAL_MC_JS +
   '</div>';

@@ -1,10 +1,10 @@
 {
-  "version": "p1-3c24b78c9fa9",
-  "generatedAt": "2026-12-13T07:45:45.009Z",
+  "version": "p1-b819d1eade94",
+  "generatedAt": "2026-12-13T09:52:13.138Z",
   "generator": "tools/gen-precache.mjs",
   "note": "PWA 离线清单：sw.js 在 install 时按 urls 逐条预缓存（单条失败只计数，不整体失败）",
   "count": 44,
-  "bytes": 1077620,
+  "bytes": 1079559,
   "maxBytes": 95216,
   "urls": [
     {
@@ -255,15 +255,15 @@
     {
       "url": "/static/css/style.css",
       "kind": "style",
-      "revision": "68c1abf90680",
-      "bytes": 52300,
+      "revision": "7c9ee4cdecbb",
+      "bytes": 53300,
       "file": "public/css/style.css"
     },
     {
       "url": "/static/css/style.min.css",
       "kind": "style",
-      "revision": "535b3e2258a9",
-      "bytes": 46626,
+      "revision": "312889eaa32e",
+      "bytes": 47565,
       "file": "public/css/style.min.css"
     },
     {

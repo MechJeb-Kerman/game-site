@@ -10,6 +10,7 @@ import { ensureAdmin } from './auth.js';
 import { reindexSearchIndex } from './data.js';
 import { REWARD_LEDGER_DDL } from './rewards.js';
 import { ATTACH_REVIEW_COLUMNS, ATTACH_REVIEW_DDL } from '../src/attachments.js';
+import { APPEAL_DDL } from '../src/appeals.js';
 
 /** 与 src/db.js migrate() 的 schema 逐字段一致（D1 是 SQLite，语法通用） */
 export const DDL = [
@@ -469,7 +470,10 @@ export const DDL = [
   // 每条都是单行语句：下面 migrate() 按分号拆、D1 也按换行切，单行才两边都安全。
   // 摊平时必须补上分号：src/rewards.js 那 5 条**本身不带分号**（它那边是逐条 prepare 的），
   // 不补就会被 migrate() 的分号切分并成一条多语句 → 真机首请求报 near "CREATE": syntax error。
-  ...REWARD_LEDGER_DDL.map((s) => s.trim().replace(/;?$/, ';'))
+  ...REWARD_LEDGER_DDL.map((s) => s.trim().replace(/;?$/, ';')),
+  // 第十六批：内容安全申诉流 appeals（与 src/db.js 的 migrate()、migrations/0015_appeals.sql、
+  // src/appeals.js 的 APPEAL_DDL 同源；同样摊平并补齐分号）。
+  ...APPEAL_DDL.map((s) => s.trim().replace(/;?$/, ';'))
 ].join("\n");
 
 /** 老库补字段：D1 的 CREATE TABLE IF NOT EXISTS 不会给已存在的表加列（对应 src/db.js 的 addColumn） */

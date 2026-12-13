@@ -27,6 +27,7 @@
 | 第三方登录 | GitHub / Google / 微信（扫码登录要企业主体 + 微信开放平台认证，个人主体申请不到；没资质就继续用前两个）/ 演示登录（`/auth/:provider`），OAuth 2.0 授权码模式，原生 `fetch` 实现、零依赖；同一个第三方账号只绑一个站内用户，已绑过就直接登录；授权 / 令牌 / 用户资料端点都可用 `OAUTH_<PROVIDER>_*_URL` 覆盖（接自建网关或测试环境时用）；**回调地址跟着当前域名走**——用了第二个域名（比如 `forum.fishport.cn`）就要在 GitHub / Google 后台把它那两份回调地址也登记上，只登记主站的话在那台主机上点登录会报 `redirect_uri` 不匹配 |
 | OAuth 网关 | 想把第三方密钥挪出本站，就把三条线都指到**自建网关**（`OAUTH_GATEWAY_URL`）：授权页跳 `<网关>/authorize`、回调换资料走 `<网关>/token`，本站不再持有任何第三方 Client Secret；请求带 HMAC-SHA256 签名 + 时间戳（`GATEWAY_TS_WINDOW = 300` 秒）防重放，`OAUTH_GATEWAY_PROVIDERS` 决定哪些 Provider 走网关（不配 = GitHub / Google / 微信都走）；网关的接口约定、错误码与最小实现示例写在 `docs/OAUTH.md` |
 | 法律页面 | `/privacy` 隐私政策、`/terms` 用户协议，纯静态文本、登录与否都能看，页脚每页都有链接、`/sitemap.xml` 收录；注册页必须勾选「我已阅读并同意《用户协议》与《隐私政策》」才能提交（表单里是必填 checkbox，服务端还会兜一次，不勾就 400 回表单），勾选框旁边就是两份文档的链接 |
+| 内容申诉 | `/appeal`：被封禁、被禁言、评论被隐藏都可以申诉，**不需要登录**（封禁后根本登不进去，所以这一页免登录）；表单过蜜罐 + 一次性令牌 + 同 IP 10 分钟 5 条限流，同类判罚在待处理期间不允许重复提交；提交后凭「编号 + 用户名」就能查处理结果与站长回复。站长在 `/admin/appeals` 通过或驳回，**驳回必须写一句理由**，结论会顺手发一条站内通知给提交人（账号还在的话）。页脚、用户协议第 5 节、后台首页都有入口 |
 | 公告 | `/notice` 列表 + `/notice/:slug` 详情，站长在后台随时发布 / 修改 / **软撤回**（前台立刻消失、评论保留，重新发布即恢复）；公告自己也能被评论与举报（与游戏评论同一套分页 / 楼中楼 / 举报），首页顶部再挂一条最新公告的可关闭横幅（关掉写 `localStorage`，不再打扰） |
 | 更新说明 | `/changelog`，**不手写**：`pnpm gen:changelog` 读 `git log` 生成 `src/changelog-data.js`（feat / fix / docs… 映射成中文标签），页脚有入口、`/sitemap.xml` 收录 |
 | 论坛 | `/forum`：默认 4 个板块、主题列表与搜索、两级楼中楼回复、编辑留痕；发帖要登录 + **邮箱已验证** + 未被封禁 / 禁言；新人（发帖不足 3 条）的主题与回复自动进待审队列，站长在 `/forum/admin` 通过 / 拒绝 / 置顶 / 锁定 |
@@ -114,7 +115,7 @@ pnpm start                                               # 或 pnpm dev（--watc
 ```
 game-site/
 ├── server.js            Express 入口：安全头、静态目录、页面路由、API、登录守卫
-├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay / test:db-migrations / test:ratelimit-admin / test:attach-admin / test:search-reindex / test:replay-timeline
+├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay / test:db-migrations / test:ratelimit-admin / test:attach-admin / test:search-reindex / test:replay-timeline / test:appeal
 ├── data/games.db        SQLite 数据库（首次启动自动生成）
 ├── src/
 │   ├── db.js            数据库连接、PRAGMA、建表与索引，以及 migrations/ 版本表执行器（runSqlMigrations）
@@ -215,6 +216,7 @@ game-site/
 │   ├── mail-admin-test.mjs      /admin/mail 后台与退信回调 68 项：后台页六区块 / 权限 / 抑制与解除 / 名单挡投递 / 退信与投诉四分支 / 进程内闸门（pnpm test:mail-admin）
 │   ├── ratelimit-admin-test.mjs /admin/ratelimit-stats 观测页 43 项：两线渲染与六面板 / 权限（未登录与普通用户）/ 频控窗口口径 / 命中率分母为 0 显示「—」/ 两条线各自的空态 / 后台入口（pnpm test:ratelimit-admin）
 │   ├── search-reindex-test.mjs 搜索索引重建 60 项：观测页面板与灰按钮 / 权限 / 手动触发先 PUT settings 再 POST documents（primaryKey=slug、条数等于 status=1）/ 假 Meili 回 500 时 lastError 可见与累计失败 / Worker 未配置态零请求 / Worker 有 D1 文档时真实推送（pnpm test:search-reindex）
+│   ├── appeal-test.mjs         内容申诉流 121 项（Express + Worker 两线）：免登录申诉页 / 蜜罐与过期令牌 / 同 IP 10 分钟 5 条第 6 条 429 / 提交落库与重复拦截 / 编号+用户名查询 / 账号页申诉历史 / 后台权限与通过驳回（驳回必填理由）/ 站内通知与审计（pnpm test:appeal）
 │   ├── replay-timeline-test.mjs 对局回放的时间轴浏览器验收 108 项：六款联机棋各自真下一局造棋谱，再带 ?replay=<id> 打开页面，断言面板挂上、起始 0/N、逐手「下一手」棋盘真落子、跳到终局 100% 标「（终局）」、回到开局归零、连点两次停在第二手、自动播放持续推进与按钮改「暂停」；顺带验 ?replay= 能被 gomoku / chess / xiangqi 识别为联机态（pnpm test:replay-timeline，需 Chrome，进 CI 的 browser-e2e）
 │   ├── push-test.mjs            Web Push 143 项：RFC 8291 测试向量 / 头布局与密文长度 / VAPID JWT / 假推送服务 404·410·500·201 / 两条线装配一致性 / 未配置空转（pnpm test:push）
 │   ├── daily-reward-test.mjs    打卡奖励 143 项：8 档奖励清单 / 连续与累计的临界值 / 月度全勤与跨月 / 补做与断签口径 / 缺字段降级 / 等级叠加与徽章回归（pnpm test:rewards）
@@ -224,7 +226,7 @@ game-site/
 │   ├── offline-wire-test.mjs     离线接线 33 项：接管条件 / 提示位 / 在线时照旧直提（pnpm test:offline-wire）
 │   ├── export-record-test.mjs    棋谱专用格式 242 项：六款棋的 SGF / PGN / tar.gz 逐字比对、坏数据降级、两条线一致（pnpm test:export-records）
 │   ├── rewards-ledger-test.mjs   奖励流水 143 项：发放幂等 / 断签与翻月不回落 / 两条线（pnpm test:rewards-ledger）
-│   ├── schema-migrations-test.mjs 迁移版本表 39 项：全新库按序建 / 老库只回填 / 改动已应用的文件只报 drift / ALTER 幂等 / 裸跑 migrations 与 migrate() 逐表逐列逐索引一致（pnpm test:db-migrations）
+│   ├── schema-migrations-test.mjs 迁移版本表 40 项：全新库按序建 / 老库只回填 / 改动已应用的文件只报 drift / ALTER 幂等 / 裸跑 migrations 与 migrate() 逐表逐列逐索引一致（pnpm test:db-migrations）
 │   ├── ratelimit-shared-test.mjs 跨实例规则缓存 32 项：共享介质命中 / 规则指纹失效 / 介质出错退化（pnpm test:ratelimit-shared）
 │   ├── forum-rules-cache-test.mjs 黑名单规则缓存 19 项：指纹只认 kind / action / pattern，行序无关（pnpm test:forum-rules）
 │   ├── cover-test.mjs            静态封面 32 项：23 张 SVG 的尺寸 / 文案 / 零外链（pnpm test:covers）
@@ -290,6 +292,7 @@ game-site/
 | GET/POST | `/register` | 注册页 / 提交注册（必须勾选同意《用户协议》与《隐私政策》，否则 400 回表单；用户名重复 409） |
 | GET | `/privacy` | 隐私政策（纯静态文本，登录与否都能看） |
 | GET | `/terms` | 用户协议（同上；两份都由页脚链到、`/sitemap.xml` 收录） |
+| GET/POST | `/appeal` | 内容申诉：被封禁 / 禁言 / 评论被隐藏都能提，**不需要登录**；表单过蜜罐 + 一次性令牌 + 同 IP 10 分钟 5 条限流，同类判罚在待处理期间不能重复提交；`?done=<编号>` 回显提交成功、`?id=<编号>&username=<用户名>` 两样都对上才回显处理结果与站长回复 |
 | GET | `/notice` · `/notice/:slug` | 公告列表 / 公告详情（详情页带评论；已撤回的公告前台 404，后台仍可见） |
 | GET | `/changelog` | 更新说明（由 git 提交历史生成，不需要手写） |
 | GET | `/nav` | fishport.cn 站点导航；门户主机（`fishport.cn` / `www.fishport.cn` / `nav.fishport.cn`）的**根路径**也走它 |
@@ -331,6 +334,8 @@ game-site/
 | POST | `/admin/posts/:slug/status` | 发布 / 撤回一条公告（需 admin） |
 | GET | `/admin/mail` | 邮件送达率与抑制名单（需 admin）：状态与 tag 分档、TOP 错误、名单增删 |
 | POST | `/admin/mail/suppress` · `/admin/mail/unsuppress` | 手工加 / 解邮件抑制地址（需 admin），顺手把队里待发的那封落 `failed` |
+| GET | `/admin/appeals` | 内容申诉处理页（需 admin）：待处理 / 统计 / 最近处理三段 |
+| POST | `/admin/appeals/:id` | 通过或驳回一条申诉（需 admin）：`status=1` 通过、`status=2` 驳回**必须**带一句理由，结论会写站内通知给提交人（账号还在的话） |
 | GET | `/admin/ratelimit-stats` | 限流与缓存观测（需 admin）：封禁缓存 / 论坛热路径频控 / 榜单缓存 / 规则缓存 / 搜索后端熔断 / 搜索索引重建 / 进程内存与 uptime，数字都是进程内计数、重启归零 |
 | POST | `/admin/search/reindex` | 手动重建搜索索引（需 admin）：立即 302 回观测页，实际推送在后台跑；没配 `MEILI_HOST` 时直接跳回、不发请求 |
 | POST | `/webhooks/mail-bounce` | 邮件服务商的退信 / 投诉回调：校验 `MAIL_WEBHOOK_SECRET`，命中就记 `bounced` 并把地址加进抑制名单 |

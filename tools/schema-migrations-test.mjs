@@ -3,7 +3,7 @@
  *   node tools/schema-migrations-test.mjs
  *
  * 验的是「两套 schema 不再靠人肉同步」这件事：
- *   ① 全新库：migrate() 会把 migrations/0001…0014 按序跑一遍，并记进 schema_migrations；
+ *   ① 全新库：migrate() 会把 migrations/0001…0015 按序跑一遍，并记进 schema_migrations；
  *   ② 裸跑 migrations/ 建出的 schema 与 migrate() 建出的 schema 逐表 / 逐列 / 逐索引一致；
  *   ③ 老库（先有 schema、后有版本表）：第一次只回填版本表，绝不重跑 0012 那种整表重建；
  *   ④ 已应用的迁移文件被事后改动：只报 drift，不重跑；
@@ -70,7 +70,7 @@ const openDbs = [];
 const keep = (db) => { openDbs.push(db); return db; };
 
 console.log('[1] 迁移文件自检');
-ok('migrations/ 共 ' + MIG_FILES.length + ' 份（0001…0014）', MIG_FILES.length === 14, MIG_FILES.join(','));
+ok('migrations/ 共 ' + MIG_FILES.length + ' 份（0001…0015）', MIG_FILES.length === 15, MIG_FILES.join(','));
 ok('0003 补齐了 comments.parent_id（0012 的 INSERT SELECT 依赖它）',
   /ALTER TABLE comments ADD COLUMN parent_id INTEGER/.test(readFileSync(join(ROOT, 'migrations', '0003_posts.sql'), 'utf8')));
 const sql14 = readFileSync(join(ROOT, 'migrations', '0014_sqlite_parity.sql'), 'utf8');
@@ -91,8 +91,8 @@ const fresh = keep(freshMod.db);
   const names = fresh.prepare('SELECT name FROM schema_migrations ORDER BY name').all().map((r) => r.name);
   eq('schema_migrations 记满 ' + MIG_FILES.length + ' 条', names, MIG_FILES);
   const tables = fresh.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map((r) => r.name);
-  ok('全新建出 39 张表（含 schema_migrations）', tables.length === 39, tables.length + ' 张');
-  for (const t of ['audit_logs', 'comment_reports', 'mail_suppression', 'oauth_accounts', 'password_resets', 'push_subs', 'user_rewards', 'follows', 'notifications', 'messages']) {
+  ok('全新建出 40 张表（含 schema_migrations）', tables.length === 40, tables.length + ' 张');
+  for (const t of ['appeals', 'audit_logs', 'comment_reports', 'mail_suppression', 'oauth_accounts', 'password_resets', 'push_subs', 'user_rewards', 'follows', 'notifications', 'messages']) {
     ok('新库有 ' + t, tables.includes(t));
   }
   const commentCols = fresh.prepare('PRAGMA table_info(comments)').all().map((c) => c.name);

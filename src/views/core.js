@@ -340,7 +340,7 @@ export function footer() {
   <div class="wrap">
     <p class="ftr-note">${esc(SITE.name)} · ${esc(SITE.tagline)}</p>
     <p class="ftr-note">${esc(SITE.icp)}</p>
-    <p class="ftr-links"><a href="/privacy">隐私政策</a><span>·</span><a href="/terms">用户协议</a><span>·</span><a href="/changelog">更新说明</a><span>·</span><a href="/sitemap.xml">网站地图</a><span>·</span><a href="/robots.txt">robots.txt</a>${STATIC_MODE ? '' : '<span>·</span><a href="/api/games">开放接口</a>'}</p>
+    <p class="ftr-links"><a href="/privacy">隐私政策</a><span>·</span><a href="/terms">用户协议</a><span>·</span><a href="/appeal">内容申诉</a><span>·</span><a href="/changelog">更新说明</a><span>·</span><a href="/sitemap.xml">网站地图</a><span>·</span><a href="/robots.txt">robots.txt</a>${STATIC_MODE ? '' : '<span>·</span><a href="/api/games">开放接口</a>'}</p>
   </div>
 </footer>`;
 }

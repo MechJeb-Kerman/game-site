@@ -21,7 +21,7 @@ export function statusForms(g) {
 export function adminPage({
   origin, user, stats, pending, managed, comments,
   reports = [], users = [], audit = [], categories = [], filter = {},
-  outbox = [], mailTransport = 'outbox', notice = '', integrations = null, posts = []
+  outbox = [], mailTransport = 'outbox', notice = '', integrations = null, posts = [], appeals = 0
 }) {
   const NOTICE = {
     batch: '批量操作已完成',
@@ -223,6 +223,10 @@ export function adminPage({
   ${integSection}
   ${mailBox}
 
+  <section class="sec">
+    <div class="sec-head"><h2>📨 内容申诉${appeals > 0 ? ' <b>' + appeals + '</b>' : ''}</h2><a class="more" href="/admin/appeals">处理申诉 ›</a></div>
+    <p class="dim">${appeals > 0 ? '有 ' + appeals + ' 条申诉等着处理。' : '目前没有待处理的申诉。'}封禁、禁言、评论隐藏都可以申诉，驳回时要写一句理由。</p>
+  </section>
   <section class="sec">
     <div class="sec-head"><h2>🔬 运行观测</h2><a class="more" href="/admin/ratelimit-stats">限流与缓存 ›</a></div>
     <p class="dim">限流窗口的通过 / 被拒、封禁缓存、榜单与规则缓存命中率、搜索后端熔断状态。数字都是进程内计数，重启归零——看的是「这台机器现在怎么样」，不是历史趋势。</p>

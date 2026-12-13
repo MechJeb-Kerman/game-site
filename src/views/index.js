@@ -5,3 +5,4 @@ export * from './account.js';
 export * from './admin.js';
 export * from './forum.js';
 export * from './social.js';
+export * from './appeal.js';

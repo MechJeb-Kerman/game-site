@@ -24,13 +24,15 @@ import { makeSearchBackend, meiliBackend, sqlBackend } from './src/search.js';
 import { createCache, redisLikeAdapter } from './src/rank-cache.js';
 import * as outbox from './src/outbox.js';
 import * as attachments from './src/attachments.js';
-import { createBanCache } from './src/ratelimit.js';
+import { createBanCache, createLimiter } from './src/ratelimit.js';
 import { makeSearchIndexer, gameSearchDoc } from './src/search-index.js';
 import * as elo from './src/elo.js';
 import * as og from './src/og.js';
 import * as rules from './src/rules/index.js';
 import * as push from './src/push.js';
 import * as rewards from './src/rewards.js';
+import * as appeals from './src/data-appeals.js';
+import { appealKindLabel } from './src/appeals.js';
 // 热度榜评分与 SEO 文本（robots / sitemap / JSON-LD）都收在纯函数模块里，方便单测与静态导出复用
 import * as hot from './src/hot.js';
 import * as seo from './src/seo.js';
@@ -1469,7 +1471,8 @@ app.get('/account', requireLogin, (req, res) => {
       notice: String(req.query.ok || ''),
       error: String(req.query.err || ''),
       devLink: devLinkOf(originOf(req), 'verify', req.query.t),
-      profile: social.profileOf(req.user.id)
+      profile: social.profileOf(req.user.id),
+      appeals: appeals.listAppealsOf(req.user.username, 10)
     })
   );
 });
@@ -1564,6 +1567,64 @@ app.post('/reset', (req, res) => {
     origin, user: null, title: '密码已重置', heading: '密码已重置 ✅',
     sub: '所有设备都需要用新密码重新登录', path: '/login'
   }));
+});
+
+
+/* ---------- 内容申诉（不需要登录：被封禁的账号登不进来） ---------- */
+
+/** 申诉表单频控：同一 IP 10 分钟最多 5 条。免登录接口必须自己限，别蹭论坛的 guard。 */
+const appealLimiter = createLimiter({ windowMs: 10 * 60 * 1000, max: 5, keyPrefix: 'rl:appeal:' });
+
+/** 申诉表单的一次性令牌（免登录 → userId 传 0，落库为 null，核销时 Number(null) === 0 对得上） */
+function appealToken(req) {
+  return { token: forum.issueNonce(req.user ? req.user.id : 0, 'appeal'), honeypot: fguard.HONEYPOT_FIELD };
+}
+
+/** 蜜罐 + 令牌核销。返回 { err } 或 { fastSubmit }。令牌跟着用户走：登录了就用他的 id，没登录才是 0 */
+function appealPrefilter(b, uid) {
+  const f = b || {};
+  if (String(f[fguard.HONEYPOT_FIELD] || '').trim()) return { err: 'bot' };
+  const n = forum.consumeNonce(String(f.form_token || ''), Number(uid) || 0, 'appeal');
+  if (!n.ok) return { err: 'stale' };
+  return { fastSubmit: Number(n.dwellMs) < fguard.MIN_DWELL_MS };
+}
+
+const APPEAL_ERR_TEXT = {
+  bot: '提交没过检查，请重新打开页面再试',
+  stale: '表单已过期，请重新打开页面再提交',
+  busy: '提交太频繁了，过几分钟再来'
+};
+
+app.get('/appeal', (req, res) => {
+  const origin = originOf(req);
+  const checked = String(req.query.id || '').trim();
+  const who = String(req.query.username || '').trim();
+  const done = /^\d{1,9}$/.test(String(req.query.done || '')) ? String(req.query.done) : '';
+  // 编号 + 用户名两样都对上才回显，猜别人的编号也拿不到内容
+  const row = checked && who ? appeals.getAppeal(Number(checked) || 0) : null;
+  const found = row && String(row.username) === who ? row : null;
+  res.send(ui.appealPage({
+    origin, user: req.user, form: appealToken(req), done,
+    mine: req.user ? appeals.listAppealsOf(req.user.username, 10) : [],
+    found, checked: checked && who ? checked : ''
+  }));
+});
+
+app.post('/appeal', (req, res) => {
+  const origin = originOf(req);
+  const b = formOf(req);
+  const values = { kind: b.kind, username: b.username, target_id: b.target_id, body: b.body, contact: b.contact };
+  const fail = (error, code) => res.status(code || 400).send(ui.appealPage({
+    origin, user: req.user, form: appealToken(req), values, error,
+    mine: req.user ? appeals.listAppealsOf(req.user.username, 10) : []
+  }));
+  const pre = appealPrefilter(b, req.user ? req.user.id : 0);
+  if (pre.err) return fail(APPEAL_ERR_TEXT[pre.err] || APPEAL_ERR_TEXT.bot);
+  if (!appealLimiter.hit(req.ip || 'local').ok) return fail(APPEAL_ERR_TEXT.busy, 429);
+  const r = appeals.createAppeal(values);
+  if (r.error) return fail(r.message || '提交失败，请检查填写的内容');
+  data.logAudit(req.user, 'appeal.create', '#' + r.id, appealKindLabel(values.kind) + ' · ' + String(values.username || '').slice(0, 16));
+  res.redirect('/appeal?done=' + r.id);
 });
 
 /* ---------- 第三方登录（OAuth 2.0） ---------- */
@@ -1814,7 +1875,8 @@ app.get('/admin', requireAdmin, (req, res) => {
     mailTransport: mail.transportName(),
     posts: data.listPosts({ limit: 100 }),
     notice: String(req.query.ok || ''),
-    integrations: integrationsOf(originOf(req))
+    integrations: integrationsOf(originOf(req)),
+    appeals: appeals.countPendingAppeals()
   }));
 });
 
@@ -1939,6 +2001,51 @@ app.post('/admin/mail/unsuppress', requireAdmin, (req, res) => {
   res.redirect('/admin/mail?ok=unsuppress');
 });
 
+
+/** 申诉后台页：待处理的排前面，已处理的按时间倒序取最近 100 条 */
+app.get('/admin/appeals', requireAdmin, (req, res) => {
+  const pending = appeals.listAppeals({ status: 0, limit: 100 });
+  const handled = appeals.listAppeals({ status: 1, limit: 50 })
+    .concat(appeals.listAppeals({ status: 2, limit: 50 }))
+    .sort((a, b) => Number(b.id) - Number(a.id))
+    .slice(0, 100);
+  res.send(ui.appealAdminPage({
+    origin: originOf(req),
+    user: req.user,
+    pending, handled,
+    notice: String(req.query.ok || ''),
+    stats: {
+      pending: appeals.countAppeals(0),
+      approved: appeals.countAppeals(1),
+      rejected: appeals.countAppeals(2),
+      total: appeals.countAppeals(null)
+    }
+  }));
+});
+
+/** 处理一条申诉：通过（1）/ 驳回（2）。驳回必须写理由，否则用户不知道下一步。 */
+app.post('/admin/appeals/:id', requireAdmin, (req, res) => {
+  const id = Number(req.params.id) || 0;
+  const b = req.body || {};
+  const status = Number(b.status) || 0;
+  const reply = String(b.reply || '').trim().slice(0, 200);
+  if (status === 2 && !reply) return res.redirect('/admin/appeals?ok=reply');
+  const before = appeals.getAppeal(id);
+  if (!before) return res.redirect('/admin/appeals?ok=missing');
+  const r = appeals.setAppealStatus(id, status, reply, req.user.username);
+  if (!r.ok) return res.redirect('/admin/appeals?ok=bad');
+  data.logAudit(req.user, 'appeal.handle', '#' + id, (status === 1 ? '通过' : '驳回') + ' · ' + r.username + (reply ? ' · ' + reply : ''));
+  // 账号还能登录才有收件人，通知走站内（kind 必须在白名单里，用 system）
+  if (Number(before.user_id) > 0) {
+    notifySafe(() => social.notify(Number(before.user_id), {
+      kind: 'system',
+      targetType: 'appeal',
+      targetId: String(id),
+      body: '你关于「' + appealKindLabel(r.kind) + '」的申诉' + (status === 1 ? '已通过' : '被驳回') + (reply ? '：' + reply : '')
+    }));
+  }
+  res.redirect('/admin/appeals?ok=ok');
+});
 /**
  * 服务商退信 / 投诉回调：命中就写进抑制名单（source='bounce'）并把它排队里剩的信判失败。
  * 认 Authorization: Bearer $MAIL_WEBHOOK_SECRET 或 ?token=；没配密钥直接 403（后台页会写明）。

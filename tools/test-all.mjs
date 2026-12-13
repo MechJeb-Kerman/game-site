@@ -22,6 +22,7 @@ const ROOT = path.dirname(HERE);
 
 /** 纯 Node 测试：无外网、无浏览器、失败即 CI 红 */
 const SUITES = [
+  ['appeal', 'appeal-test.mjs', '内容申诉流（两线）'],
   ['hot', 'hot-test.mjs', '热度打分 / 趋势 / 站点地图 / robots'],
   ['seo', 'seo-test.mjs', 'sitemap / robots / JSON-LD 文案'],
   ['render', 'render-test.mjs', '42 个页面模板的渲染冒烟'],

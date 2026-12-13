@@ -469,6 +469,21 @@ code{background:rgba(0,0,0,.35);padding:2px 7px;border-radius:6px;font-size:13px
 .warn{font-style:normal;font-size:12px;color:#fcd34d}
 .warn::before{content:"⚠ "}
 
+
+/* ---------- 内容申诉 ---------- */
+.ap-guide{margin:0 0 14px;padding:12px 14px;border-radius:10px;font-size:13px;line-height:1.7;
+  background:rgba(99,102,241,.12);border:1px solid rgba(99,102,241,.32);color:#c7d2fe}
+.ap-guide b{color:#e0e7ff}
+.ap-list{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:8px}
+.ap-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--dim-2)}
+.ap-row b{color:var(--txt);font-weight:600}
+.ap-body{margin:6px 0 0;font-size:13px;line-height:1.7;color:#cbd3ea;white-space:pre-wrap;word-break:break-word}
+.ap-reply{margin:6px 0 0;padding:8px 10px;border-radius:8px;font-size:13px;line-height:1.7;
+  background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.32);color:#bbf7d0}
+.ap-found{margin:10px 0 0;padding:10px 12px;border-radius:10px;
+  background:rgba(148,163,184,.1);border:1px solid var(--line-2)}
+.ap-found .ap-row{margin:0}
+.ap-found .ap-row:first-child{font-size:14px;margin-bottom:2px}
 /* ---------- 账号页 ---------- */
 .acct-sec{margin:0 0 26px}
 .acct-sec h2{font-size:16px;margin:0 0 8px;display:flex;align-items:center;gap:8px}

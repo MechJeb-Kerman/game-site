@@ -66,6 +66,7 @@
     "test:mail-admin": "node tools/mail-admin-test.mjs",
     "test:ratelimit-admin": "node tools/ratelimit-admin-test.mjs",
     "test:search-reindex": "node tools/search-reindex-test.mjs",
+    "test:appeal": "node tools/appeal-test.mjs",
     "test:attach-admin": "node tools/attach-admin-test.mjs",
     "test:push": "node tools/push-test.mjs",
     "test:push-wiring": "node tools/push-wiring-test.mjs",
