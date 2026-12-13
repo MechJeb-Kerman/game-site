@@ -47,6 +47,7 @@ const SUITES = [
   ['mail-oauth', 'mail-oauth-test.mjs', '邮件 OAuth'],
   ['mail-report', 'mail-report-test.mjs', '举报与站内信'],
   ['meili-index', 'meili-index-test.mjs', '搜索引擎索引计划'],
+  ['ratelimit-admin', 'ratelimit-admin-test.mjs', '限流与缓存观测'],
   ['oauth-gateway', 'oauth-gateway-test.mjs', '第三方登录网关'],
   ['offline-wire', 'offline-wire-test.mjs', '离线队列与网络事件'],
   ['outbox', 'outbox-test.mjs', '发件箱重试'],

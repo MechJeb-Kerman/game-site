@@ -1150,6 +1150,31 @@ async function pageAdminMail(ctx) {
   }));
 }
 
+/** 限流与缓存观测页（对应 Express 的 GET /admin/ratelimit-stats） */
+function pageAdminRatelimit(ctx) {
+  const cfg = searchConfig(ctx.env);
+  const backend = searchBackendFor(ctx.env);
+  return okHtml(ctx, ui.ratelimitAdminPage({
+    origin: ctx.origin,
+    user: ctx.user,
+    line: 'worker',
+    // Worker 线的 forumGate 直接查库，没有 createBanCache 这一层
+    ban: null,
+    forum: fguard.forumLimiterStats(),
+    rank: rankCacheStats(),
+    rules: forum.forumRulesStats(),
+    search: {
+      host: cfg.host,
+      index: cfg.index,
+      timeoutMs: cfg.timeoutMs,
+      backend: backend ? backend.enabledBackend() : null,
+      stats: backend ? backend.stats() : null
+    },
+    // Workers 没有常驻进程：uptime / RSS 无从谈起，D1 与静态资源也不在本进程里
+    runtime: { note: 'Workers isolate' }
+  }));
+}
+
 async function adminMailSuppress(ctx) {
   const b = await readBody(ctx.request);
   const address = String(b.address || '').trim().slice(0, 200);
@@ -2643,6 +2668,7 @@ const ROUTES = [
   { m: 'GET', p: '/submit', fn: pageSubmit, need: 'user' },
   { m: 'POST', p: '/submit', fn: doSubmit, need: 'user' },
   { m: 'GET', p: '/admin', fn: pageAdmin, need: 'admin' },
+  { m: 'GET', p: '/admin/ratelimit-stats', fn: pageAdminRatelimit, need: 'admin' },
   { m: 'GET', p: '/admin/mail', fn: pageAdminMail, need: 'admin' },
   { m: 'POST', p: '/admin/mail/suppress', fn: adminMailSuppress, need: 'admin' },
   { m: 'POST', p: '/admin/mail/unsuppress', fn: adminMailUnsuppress, need: 'admin' },

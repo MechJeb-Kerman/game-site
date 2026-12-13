@@ -1818,6 +1818,37 @@ function bounceKind(body, query = {}) {
   return { type, reason, hit: !type || hard || BOUNCE_EVENT_RE.test(type) };
 }
 
+/**
+ * 限流与缓存观测页（管理后台的入口落点）。
+ * 数字全部取自各组件自己的 stats()，这一层只做汇总：createBanCache / 论坛频控 /
+ * 榜单缓存 / 搜索后端。规则缓存在 Express 线是 src/data-forum.js 里 10 秒 TTL 的本地对象，
+ * 不经过 createRuleCache，所以这一项传 null（页面上会写明原因）。
+ */
+app.get('/admin/ratelimit-stats', requireAdmin, (req, res) => {
+  const mem = process.memoryUsage();
+  res.send(ui.ratelimitAdminPage({
+    origin: originOf(req),
+    user: req.user,
+    line: 'express',
+    ban: banCache.stats(),
+    forum: fguard.forumLimiterStats(),
+    rank: rankCache.stats(),
+    rules: null,
+    search: {
+      host: MEILI_HOST,
+      index: MEILI_INDEX,
+      timeoutMs: SEARCH_TIMEOUT_MS,
+      backend: searchBackendInstance ? searchBackendInstance.enabledBackend() : null,
+      stats: searchBackendInstance ? searchBackendInstance.stats() : null
+    },
+    runtime: {
+      uptimeSec: Math.round(process.uptime()),
+      rssMb: Math.round(mem.rss / 1048576),
+      node: process.version
+    }
+  }));
+});
+
 /** 送达率 / 抑制名单后台页（管理后台「📮 邮件」里的入口落点） */
 app.get('/admin/mail', requireAdmin, (req, res) => {
   res.send(ui.mailAdminPage({

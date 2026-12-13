@@ -443,6 +443,11 @@ export async function forumRules(db) {
   return ruleCache;
 }
 
+/** 共享规则缓存的运行状态（/admin/ratelimit-stats 用）：命中率、跨实例复活次数、介质错误都在里面 */
+export function forumRulesStats() {
+  return sharedRules.stats();
+}
+
 /* ---------- 人机校验用的一次性 nonce ---------- */
 
 export async function issueNonce(db, userId, kind) {

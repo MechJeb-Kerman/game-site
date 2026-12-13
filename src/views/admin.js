@@ -222,6 +222,11 @@ export function adminPage({
 
   ${integSection}
   ${mailBox}
+
+  <section class="sec">
+    <div class="sec-head"><h2>🔬 运行观测</h2><a class="more" href="/admin/ratelimit-stats">限流与缓存 ›</a></div>
+    <p class="dim">限流窗口的通过 / 被拒、封禁缓存、榜单与规则缓存命中率、搜索后端熔断状态。数字都是进程内计数，重启归零——看的是「这台机器现在怎么样」，不是历史趋势。</p>
+  </section>
 </div>`;
   return layout({ origin, user, title: '管理后台', description: '站长后台', path: '/admin', content, noindex: true });
 }
@@ -313,6 +318,202 @@ export function mailAdminPage({ origin, user = null, stats = null, suppressed = 
     origin, user, path: '/admin/mail', noindex: true,
     title: '邮件送达',
     description: '邮件送达率、失败原因与抑制名单，站点管理员专用。',
+    content
+  });
+}
+
+/**
+ * 限流与缓存观测（/admin/ratelimit-stats）。
+ *
+ * 这一页只做「看」：把两条线里散落的 stats() 摊在一张页面上，用来回答排查时的三个问题——
+ *   ① 线上那台机器的共享介质还在不在（degraded / lastError 一栏有值就说明已经退回纯内存）；
+ *   ② 论坛频控到底拒了多少（被拒集中在哪个窗口，是不是该调 gapSeconds / perDay）；
+ *   ③ 榜单与规则缓存命中率如何（命中率掉下来通常意味着进程刚重启或库刚被写热）。
+ * 数字口径全部来自 src/ratelimit.js / src/rank-cache.js 的 stats()，这一层不重新统计。
+ */
+export function ratelimitAdminPage({
+  origin = '', user = null, line = 'express',
+  ban = null, forum = null, rank = null, rules = null, search = null, runtime = null
+}) {
+  const n = (v) => fmtNum(Number(v) || 0);
+
+  /** 毫秒翻成人话：窗口时长写成「1 分钟」比「60000」好读 */
+  const dur = (ms) => {
+    const v = Number(ms);
+    if (!Number.isFinite(v) || v < 0) return '—';
+    if (v < 1000) return v + ' ms';
+    if (v < 60000) return (v / 1000).toFixed(v % 1000 ? 1 : 0) + ' 秒';
+    if (v < 3600000) return (v / 60000).toFixed(v % 60000 ? 1 : 0) + ' 分钟';
+    return (v / 3600000).toFixed(v % 3600000 ? 1 : 0) + ' 小时';
+  };
+
+  /** 命中率：分母为 0 时给「—」，不要显示 NaN% */
+  const pct = (hit, miss) => {
+    const h = Number(hit) || 0;
+    const m = Number(miss) || 0;
+    if (!h && !m) return '—';
+    return ((h / (h + m)) * 100).toFixed(1) + '%';
+  };
+
+  const pill = (good, yes, no) => '<span class="pill ' + (good ? 's1' : 's2') + '">' + esc(good ? yes : no) + '</span>';
+  const wrap = (head, rows, empty) => rows.length
+    ? '<div class="table-wrap"><table class="tbl"><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table></div>'
+    : '<p class="empty">' + empty + '</p>';
+  /** 键值小表：一列是参数名（等宽），一列是值（可以带 HTML） */
+  const kvRows = (pairs) => pairs.filter((p) => p[1] !== undefined && p[1] !== null)
+    .map((p) => '<tr><td><code>' + esc(p[0]) + '</code></td><td>' + p[1] + '</td></tr>').join('');
+
+  /* ---------- 汇总 ---------- */
+  const KIND_LABEL = { thread: '主题', post: '回复', report: '举报' };
+  const SCOPE_LABEL = { gap: '发帖间隔', day: '每日上限', hour: '每小时上限' };
+  const kindIdx = (k) => { const i = Object.keys(KIND_LABEL).indexOf(k); return i < 0 ? 9 : i; };
+  const scopeIdx = (s) => { const i = Object.keys(SCOPE_LABEL).indexOf(s); return i < 0 ? 9 : i; };
+  const forumEntries = Object.entries(forum || {}).sort((a, b) => {
+    const [ak, as] = a[0].split(':');
+    const [bk, bs] = b[0].split(':');
+    return kindIdx(ak) - kindIdx(bk) || scopeIdx(as) - scopeIdx(bs);
+  });
+  const sumOf = (k) => forumEntries.reduce((acc, e) => acc + (Number(e[1] && e[1][k]) || 0), 0);
+  const degradedCount = [ban, rank, rules].filter((x) => x && x.degraded).length +
+    forumEntries.filter((e) => e[1] && e[1].degraded).length;
+
+  /* ---------- 分块 ---------- */
+  const banBox = ban ? wrap('<th>项</th><th>值</th>', kvRows([
+    ['backend', '<code>' + esc(ban.backend || '—') + '</code> ' + pill(ban.backend === 'memory', '纯内存（没有共享介质）', '共享介质在')],
+    ['ttlMs', dur(ban.ttlMs) + ' <small class="dim">（' + n(ban.ttlMs) + ' ms）</small>'],
+    ['size', n(ban.size) + ' 条本地副本'],
+    ['命中率', '<b>' + esc(pct(ban.hits, ban.misses)) + '</b> <small class="dim">' + n(ban.hits) + ' 命中 / ' + n(ban.misses) + ' 未命中</small>'],
+    ['loads', n(ban.loads) + ' 次真查库'],
+    ['evictions', n(ban.evictions)],
+    ['invalidations', n(ban.invalidations) + ' 次本地失效 · ' + n(ban.broadcasts) + ' 次广播'],
+    ['storeGets', n(ban.storeGets) + ' 读 / ' + n(ban.storeHits) + ' 命中 · ' + n(ban.storeSets) + ' 写 · ' + n(ban.storeDels) + ' 删'],
+    ['storeErrors', n(ban.storeErrors) + (Number(ban.storeErrors) ? ' ' + pill(false, '', '介质在报错') : '')],
+    ['degraded', pill(!ban.degraded, '未降级', '已降级')],
+    ['lastError', ban.lastError ? '<code>' + esc(String(ban.lastError).slice(0, 160)) + '</code>' : '<small class="dim">—</small>']
+  ]), '没有封禁缓存统计') : '';
+
+  const forumRows = forumEntries.map(([key, s]) => {
+    const [kind, scope] = key.split(':');
+    return '<tr><td><b>' + esc((KIND_LABEL[kind] || kind) + ' · ' + (SCOPE_LABEL[scope] || scope)) + '</b>' +
+      '<br><small class="dim"><code>' + esc(key) + '</code> 每 ' + esc(dur(s.windowMs)) + ' 最多 ' + n(s.max) + ' 次</small></td>' +
+      '<td>' + n(s.size) + '</td><td>' + n(s.hits) + '</td>' +
+      '<td' + (Number(s.limited) ? ' class="hot"' : '') + '>' + n(s.limited) + '</td>' +
+      '<td>' + n(s.sweeps) + ' 次 / 清掉 ' + n(s.sweptKeys) + '</td>' +
+      '<td>' + (Number(s.storeErrors) ? pill(false, '', n(s.storeErrors) + ' 次错误') : '<small class="dim">0</small>') + '</td>' +
+      '<td>' + pill(!s.degraded, '正常', '已降级') + '</td></tr>';
+  }).join('');
+  const forumBox = forum ? wrap(
+    '<th>窗口</th><th>计数键</th><th>通过</th><th>被拒</th><th>清扫</th><th>介质错误</th><th>状态</th>',
+    forumRows, '还没有任何频控窗口被用到（没人发过帖，或这一线没接热路径频控）') : '';
+
+  const rankBox = rank ? wrap('<th>项</th><th>值</th>', kvRows([
+    ['size', n(rank.size)],
+    ['命中率', '<b>' + esc(pct(rank.hits, rank.misses)) + '</b> <small class="dim">' + n(rank.hits) + ' 命中 / ' + n(rank.misses) + ' 未命中</small>'],
+    ['loads', n(rank.loads) + ' 次回源'],
+    ['evictions', n(rank.evictions)],
+    ['inflight', n(rank.inflight)],
+    ['backend', rank.backend !== undefined ? '<code>' + esc(rank.backend || '—') + '</code>' : undefined],
+    ['degraded', rank.degraded !== undefined ? pill(!rank.degraded, '未降级', '已降级') : undefined],
+    ['lastError', rank.lastError ? '<code>' + esc(String(rank.lastError).slice(0, 160)) + '</code>' : undefined],
+    ['degradedAt', rank.degradedAt ? '<small class="dim">' + esc(String(rank.degradedAt)) + '</small>' : undefined]
+  ]), '没有榜单缓存统计') : '';
+
+  const rulesBox = rules ? wrap('<th>项</th><th>值</th>', kvRows([
+    ['backend', '<code>' + esc(rules.backend || '—') + '</code> ' + pill(rules.backend === 'memory', '纯内存（没有共享介质）', '共享介质在')],
+    ['storeKind', '<code>' + esc(rules.storeKind || 'none') + '</code> <small class="dim">介质类型（none = 只有本地内存）</small>'],
+    ['keyPrefix', '<code>' + esc(rules.keyPrefix || '—') + '</code>'],
+    ['ttlMs', dur(rules.ttlMs)],
+    ['version', '<code>' + esc(String(rules.version || '—')) + '</code> <small class="dim">规则指纹，变了就换键</small>'],
+    ['size', n(rules.size)],
+    ['命中率', '<b>' + esc(pct(rules.hits, rules.misses)) + '</b> <small class="dim">' + n(rules.hits) + ' 命中 / ' + n(rules.misses) + ' 未命中</small>'],
+    ['loads', n(rules.loads) + ' 次回源 · ' + n(rules.compiles) + ' 次编译 · ' + n(rules.revives) + ' 次跨实例复活'],
+    ['invalidations', n(rules.invalidations) + ' 次本地失效 · ' + n(rules.broadcasts) + ' 次广播'],
+    ['storeErrors', n(rules.storeErrors)],
+    ['degraded', pill(!rules.degraded, '未降级', '已降级')],
+    ['lastError', rules.lastError ? '<code>' + esc(String(rules.lastError).slice(0, 160)) + '</code>' : '<small class="dim">—</small>']
+  ]), '没有规则缓存统计') : '';
+
+  const se = search || {};
+  const seStats = se.stats;
+  const searchBox = wrap('<th>项</th><th>值</th>', kvRows([
+    ['MEILI_HOST', se.host ? '<code>' + esc(se.host) + '</code>' : '<small class="dim">未配置 —— 搜索只走本站 SQL</small>'],
+    ['index', se.host ? '<code>' + esc(se.index || '—') + '</code>' : undefined],
+    ['timeoutMs', dur(se.timeoutMs)],
+    ['当前该打哪条腿', se.backend ? '<code>' + esc(se.backend) + '</code>' : '<small class="dim">还没有搜索请求，后端实例尚未构造</small>'],
+    ['breaker', seStats ? '<code>' + esc(seStats.breakerState || '—') + '</code> · 连续失败 ' + n(seStats.failureStreak) : undefined],
+    ['primaryCalls', seStats ? n(seStats.primaryCalls) + ' 次 · 失败 ' + n(seStats.primaryFailures) : undefined],
+    ['fallbackCalls', seStats ? n(seStats.fallbackCalls) + ' 次 · 成功 ' + n(seStats.fallbackHits) : undefined],
+    ['lastLatencyMs', seStats && seStats.lastLatencyMs !== undefined ? dur(seStats.lastLatencyMs) : undefined],
+    ['lastError', seStats && seStats.lastError ? '<code>' + esc(String(seStats.lastError).slice(0, 160)) + '</code>（' + esc(String(seStats.lastErrorLeg || '—')) + ' 腿）' : undefined]
+  ].filter((p) => p[1] !== undefined)), '没有搜索后端信息');
+
+  const runtimeBox = runtime ? wrap('<th>项</th><th>值</th>', kvRows([
+    ['line', '<code>' + esc(line) + '</code> <small class="dim">（express = Node 常驻进程 / worker = Cloudflare Workers）</small>'],
+    ['uptime', runtime.uptimeSec !== undefined ? dur(Number(runtime.uptimeSec) * 1000) : undefined],
+    ['rss', runtime.rssMb !== undefined ? n(runtime.rssMb) + ' MB' : undefined],
+    ['node', runtime.node ? '<code>' + esc(runtime.node) + '</code>' : undefined],
+    ['note', runtime.note ? '<small class="dim">' + esc(runtime.note) + '</small>' : undefined]
+  ]), '没有进程信息') : '';
+
+  const content = `<div class="wrap page">
+  <nav class="crumb"><a href="/">首页</a><span>›</span><a href="/admin">管理后台</a><span>›</span><b>限流与缓存</b></nav>
+  <div class="page-head">
+    <h1>🔬 限流与缓存</h1>
+    <p class="page-sub">这一页上的数字都是进程内计数，<b>重启就归零</b>：它看的是「这台机器现在怎么样」，不是历史趋势。介质那一栏出现 degraded 或 storeErrors 上涨，说明共享介质已经不可用、限流与缓存退回各自进程的内存。</p>
+  </div>
+
+  <div class="stats">
+    <div class="stat${degradedCount ? ' hot' : ''}"><b>${n(degradedCount)}</b><span>降级中的组件</span></div>
+    <div class="stat"><b>${n(forumEntries.length)}</b><span>频控窗口</span></div>
+    <div class="stat"><b>${n(sumOf('hits'))}</b><span>频控通过</span></div>
+    <div class="stat${sumOf('limited') ? ' hot' : ''}"><b>${n(sumOf('limited'))}</b><span>频控被拒</span></div>
+    <div class="stat"><b>${esc(ban ? pct(ban.hits, ban.misses) : '—')}</b><span>封禁缓存命中率</span></div>
+    <div class="stat"><b>${esc(rank ? pct(rank.hits, rank.misses) : '—')}</b><span>榜单缓存命中率</span></div>
+  </div>
+
+  <div class="panel">
+    <div class="sec-head"><h2>🚧 封禁缓存</h2><span class="dim">封禁 / 解封会立刻 invalidate；这一层只挡「同一个人一秒内狂刷举报」那种读</span></div>
+    ${banBox || '<p class="empty">这一线没有封禁缓存（Worker 线的 forumGate 直接查库，D1 本身就有缓存）</p>'}
+  </div>
+
+  <div class="panel">
+    <div class="sec-head"><h2>🧯 论坛热路径频控</h2><span class="dim">只数「内容真的落库了」的提交；权威口径仍是数据层 checkRate 数的库里真实行</span></div>
+    ${forumBox || '<p class="empty">没有频控窗口统计</p>'}
+  </div>
+
+  <div class="panel">
+    <div class="sec-head"><h2>📈 榜单缓存</h2><span class="dim">热度榜 / 评分榜的结果缓存，命中率高说明排序没在反复打库</span></div>
+    ${rankBox || '<p class="empty">这一线没有榜单缓存</p>'}
+  </div>
+
+  <div class="panel">
+    <div class="sec-head"><h2>🧠 论坛规则缓存</h2><span class="dim">黑名单规则编译后的产物，键是规则指纹，规则一改指纹就变、天然换键失效</span></div>
+    ${rulesBox || '<p class="empty">这一线的规则缓存是 10 秒 TTL 的本地对象（<code>src/data-forum.js</code> 的 <code>forumRules()</code>），不经过 <code>createRuleCache</code>，所以没有统计</p>'}
+  </div>
+
+  <div class="panel">
+    <div class="sec-head"><h2>🔍 搜索后端</h2><span class="dim">主后端挂了会熔断并退到本站 SQL；熔断器状态是 closed / open / half-open</span></div>
+    ${searchBox}
+  </div>
+
+  <div class="panel">
+    <div class="sec-head"><h2>🖥 进程</h2><span class="dim">Workers 上 uptime 是 isolate 的，会随冷启反复归零 —— 看到它很短不代表服务重启过</span></div>
+    ${runtimeBox || '<p class="empty">没有进程信息</p>'}
+  </div>
+
+  <div class="panel">
+    <div class="sec-head"><h2>📖 怎么读这些数</h2></div>
+    <p class="dim" style="margin:0;white-space:pre-wrap">· 「频控被拒」集中在 <code>gap</code> 窗口 → 用户在连发，通常对症；集中在 <code>day</code> / <code>hour</code> 且数值大 → 可能有人被误判成刷屏，去论坛后台看一眼再决定要不要放开。
+· <code>storeErrors</code> 只要不是 0，就说明共享介质在报错（Redis / KV 挂了或超时）：此时限流只在单进程内有效，多实例部署会被穿透。
+· 命中率下降的瞬间通常对应进程重启、库刚被写热，或者 TTL 设得太短；持续偏低才是需要改的地方。
+· 这一页没有任何写操作：不重置计数、不清缓存，要看「改完有没有生效」就重启进程再刷新。</p>
+  </div>
+</div>`;
+
+  return layout({
+    origin, user, path: '/admin/ratelimit-stats', noindex: true,
+    title: '限流与缓存',
+    description: '限流窗口、封禁缓存、榜单与规则缓存的运行状态，站点管理员专用。',
     content
   });
 }
