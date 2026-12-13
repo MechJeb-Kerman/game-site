@@ -23,4 +23,9 @@ CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status, pinned DESC, id DES
 -- comments.game_id 从此是「通用目标 id」：target='game' 时是 games.id，target='post' 时是 posts.id。
 ALTER TABLE comments ADD COLUMN target TEXT NOT NULL DEFAULT 'game';
 
+-- 楼层回复：parent_id 指向同表里被回复的那条评论（0/NULL = 顶层）。
+-- 这一列历史上只在 src/db.js 的 migrate() 与 worker/schema.js 的 ADD_COLUMNS 里补，
+-- migrations/ 一直漏着；全新库按序跑到 0012 时会因为缺列直接失败，所以补在这里。
+ALTER TABLE comments ADD COLUMN parent_id INTEGER;
+
 CREATE INDEX IF NOT EXISTS idx_comments_target ON comments(target, game_id, status, id DESC);

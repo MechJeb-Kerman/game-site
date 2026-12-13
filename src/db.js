@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REWARD_LEDGER_DDL } from './rewards.js';
@@ -21,6 +21,12 @@ db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA foreign_keys = ON');
 
 export function migrate() {
+  // 迁移执行器要先知道「这个库此前已经有 schema 了吗」——必须在本函数建表之前记下来，
+  // 否则 DDL 一跑，全新库也会长出一张 games 表，被判成老库而跳过全部迁移。
+  const priorSchema = !!db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'games'")
+    .get();
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS categories (
       id     INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -520,6 +526,164 @@ export function migrate() {
 
   // 修历史遗留：comments.game_id 上的 games 外键（公告评论插不进去）
   rebuildCommentsNoGameFk();
+
+  // 最后：把 migrations/ 里还没跑过的文件补上（新库按序执行，老库直接回填，见 runSqlMigrations）
+  runSqlMigrations({ priorSchema });
+}
+
+/**
+ * 轻量迁移版本表：记录 migrations/*.sql 里哪些文件已经在这个库上跑过。
+ *
+ * 为什么需要它：migrations/ 原本只给 Cloudflare D1 用（wrangler 自带记录表），
+ * 而本机 SQLite 走的是 migrate() 里那一大堆 DDL —— 两套 schema 靠人肉同步，
+ * 已经出现过「migrate() 有 attachments.review_status，migrations/ 没有」这种漂移。
+ * 现在两侧共用同一份迁移文件，本机也按文件名序执行，并把结果记进这张表。
+ */
+const MIGRATIONS_DIR = join(ROOT, 'migrations');
+
+function ensureMigrationTable() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      name       TEXT PRIMARY KEY,
+      checksum   TEXT NOT NULL DEFAULT '',
+      applied_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    )
+  `);
+}
+
+/** migrations/ 下按文件名升序排列的 .sql 文件 */
+export function migrationFiles() {
+  try {
+    return readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** 内容指纹：用来发现「已应用的迁移文件被事后改动」 */
+function checksumOf(text) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = (h1 ^ c) >>> 0;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return (h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')).slice(0, 16);
+}
+
+/**
+ * 把一份 .sql 拆成可逐条执行的语句。
+ * 注释整行去掉；按分号切（这些脚本里没有字符串内嵌分号的写法），
+ * 但 0012 那种「PRAGMA ...; BEGIN; ...; COMMIT;」是事务段，要整体交给 db.exec 执行。
+ */
+function splitStatements(sql) {
+  const kept = sql
+    .split('\n')
+    .filter((line) => !/^\s*--/.test(line))
+    .join('\n');
+  return kept
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** 老库：把当前仓库里已有的迁移一律记为「已应用」，只跑之后新增的 */
+function backfillMigrations(files) {
+  const ins = db.prepare('INSERT OR IGNORE INTO schema_migrations (name, checksum) VALUES (?, ?)');
+  for (const name of files) {
+    let sum = '';
+    try {
+      sum = checksumOf(readFileSync(join(MIGRATIONS_DIR, name), 'utf8'));
+    } catch {}
+    ins.run(name, sum);
+  }
+  return files.length;
+}
+
+/**
+ * 执行一条迁移文件的全部语句；0012 那种事务段整段 exec，避免把 BEGIN/COMMIT 拆开。
+ *
+ * ALTER TABLE ... ADD COLUMN 带幂等守卫：migrate() 的 DDL 与 addColumn 早就把同名列加上了，
+ * 全新库跑到 0003 / 0008 / 0014 时会撞 duplicate column name，这里直接跳过。
+ */
+function applyMigration(name) {
+  const text = readFileSync(join(MIGRATIONS_DIR, name), 'utf8');
+  const body = text.split('\n').filter((line) => !/^\s*--/.test(line)).join('\n');
+  const hasTxn = /\bBEGIN\b/i.test(body);
+  if (hasTxn) {
+    db.exec(body);
+  } else {
+    for (const stmt of splitStatements(text)) {
+      const add = /^ALTER\s+TABLE\s+["'`]?(\w+)["'`]?\s+ADD\s+COLUMN\s+["'`]?(\w+)/i.exec(stmt);
+      if (add && columnExists(add[1], add[2])) continue;
+      db.exec(stmt.endsWith(';') ? stmt : stmt + ';');
+    }
+  }
+  return checksumOf(text);
+}
+
+/** 表上是否已经有这一列 */
+function columnExists(table, column) {
+  try {
+    return db.prepare('PRAGMA table_info(' + table + ')').all().some((c) => c.name === column);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 按序执行未记录的迁移。返回 { fresh, applied, skipped, drift }。
+ * - fresh：这个库此前没有 schema_migrations（新库）→ 全部按序执行
+ * - 老库：先把现存文件回填为已应用，再执行之后新增的
+ * - drift：已应用文件的内容与记录不一致（有人事后改了迁移），只报告，不重跑
+ */
+export function runSqlMigrations({ priorSchema = true } = {}) {
+  const files = migrationFiles();
+  if (!files.length) return { fresh: false, applied: [], skipped: 0, drift: [] };
+
+  const hadTable = !!db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
+    .get();
+  const before = hadTable ? db.prepare('SELECT name, checksum FROM schema_migrations').all() : [];
+  const known = new Map(before.map((r) => [r.name, r.checksum]));
+
+  ensureMigrationTable();
+
+  // 老库 = 版本表是这次才建的，而库在 migrate() 动手之前就已经有 schema 了
+  //（「先有 schema、后有版本表」的形态）。这种情况下不能重跑 0001…0013：
+  // 0012 会整表重建 comments，0014 的 ALTER 会撞 duplicate column。
+  const legacy = !hadTable && priorSchema;
+
+  if (legacy) {
+    const n = backfillMigrations(files);
+    return { fresh: false, applied: [], skipped: n, drift: [] };
+  }
+
+  const applied = [];
+  const drift = [];
+  for (const name of files) {
+    const text = readFileSync(join(MIGRATIONS_DIR, name), 'utf8');
+    const sum = checksumOf(text);
+    if (known.has(name)) {
+      if (known.get(name) && known.get(name) !== sum) drift.push(name);
+      continue;
+    }
+    const written = applyMigration(name);
+    db.prepare('INSERT OR REPLACE INTO schema_migrations (name, checksum) VALUES (?, ?)').run(
+      name,
+      written || sum
+    );
+    applied.push(name);
+  }
+  if (drift.length) {
+    console.warn('[db] 迁移文件已应用但内容被改动：' + drift.join(', ') + '（未重跑）');
+  }
+  return { fresh: true, applied, skipped: 0, drift };
 }
 
 /** 幂等补索引 */

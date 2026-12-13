@@ -114,10 +114,10 @@ pnpm start                                               # 或 pnpm dev（--watc
 ```
 game-site/
 ├── server.js            Express 入口：安全头、静态目录、页面路由、API、登录守卫
-├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay
+├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay / test:db-migrations
 ├── data/games.db        SQLite 数据库（首次启动自动生成）
 ├── src/
-│   ├── db.js            数据库连接、PRAGMA、建表与索引
+│   ├── db.js            数据库连接、PRAGMA、建表与索引，以及 migrations/ 版本表执行器（runSqlMigrations）
 │   ├── auth.js          账号：scrypt 口令哈希、会话 cookie、注册校验、默认站长
 │   ├── seed.js          分类与游戏的种子数据（node src/seed.js --force 可重置）
 │   ├── data.js          所有查询：列表/详情/搜索/评分/收藏/评论/投稿/公告/后台统计
@@ -220,6 +220,7 @@ game-site/
 │   ├── offline-wire-test.mjs     离线接线 33 项：接管条件 / 提示位 / 在线时照旧直提（pnpm test:offline-wire）
 │   ├── export-record-test.mjs    棋谱专用格式 242 项：六款棋的 SGF / PGN / tar.gz 逐字比对、坏数据降级、两条线一致（pnpm test:export-records）
 │   ├── rewards-ledger-test.mjs   奖励流水 143 项：发放幂等 / 断签与翻月不回落 / 两条线（pnpm test:rewards-ledger）
+│   ├── schema-migrations-test.mjs 迁移版本表 39 项：全新库按序建 / 老库只回填 / 改动已应用的文件只报 drift / ALTER 幂等 / 裸跑 migrations 与 migrate() 逐表逐列逐索引一致（pnpm test:db-migrations）
 │   ├── ratelimit-shared-test.mjs 跨实例规则缓存 32 项：共享介质命中 / 规则指纹失效 / 介质出错退化（pnpm test:ratelimit-shared）
 │   ├── forum-rules-cache-test.mjs 黑名单规则缓存 19 项：指纹只认 kind / action / pattern，行序无关（pnpm test:forum-rules）
 │   ├── cover-test.mjs            静态封面 32 项：23 张 SVG 的尺寸 / 文案 / 零外链（pnpm test:covers）
@@ -245,7 +246,7 @@ game-site/
 ├── wrangler.d1.toml     Workers + D1 配置：多一个 [[d1_databases]] 绑定 DB
 ├── migrations/0001_init.sql  D1 建表脚本（由 worker/schema.js 的 DDL 生成）
 ├── migrations/0002_game_files.sql  投稿上传用的 game_files 表（0001 已在线上 apply 过，所以单开一个）
-├── migrations/0003_posts.sql       公告 posts 表 + comments.target 列
+├── migrations/0003_posts.sql       公告 posts 表 + comments.target / parent_id 两列
 ├── migrations/0004_forum.sql       论坛 7 张表（不含 users.muted_until / mute_reason 的 ALTER，两条线会幂等补列）
 ├── migrations/0005_play.sql        联机对战 2 张表：play_rooms / play_moves
 ├── migrations/0006_social.sql      棋谱回放 / 每日挑战 2 张表：play_replays / daily_results（回放 / 观战 / 打卡都只用服务端可验证的数据）
@@ -255,6 +256,8 @@ game-site/
 ├── migrations/0010_elo.sql         联机天梯 player_ratings + elo_history 两张表（Elo 结算与赛季）
 ├── migrations/0011_attachments.sql 论坛附件 attachments + attachments_blob（内容寻址去重，D1 侧实体表）
 ├── migrations/0012_comments_no_game_fk.sql 摘掉 comments 指向 games 的外键（SQLite 不支持 DROP CONSTRAINT，只能整表重建）
+├── migrations/0013_push_keys.sql   Web Push 的 VAPID 密钥表 push_keys（D1 侧放持久化键对）
+├── migrations/0014_sqlite_parity.sql 补上此前只在代码里补的对象：7 张表 / 21 列 / 13 条索引，让裸跑 migrations/ 也能建出与 migrate() 一致的库
 ├── dist/                静态版产物：GitHub Pages 用（--base=/仓库名/）
 ├── dist-cf/             静态版产物：Cloudflare Pages 用（--base=/，多一个 _headers）
 ├── cloudflare-pages.zip dist-cf 的 zip 包（pnpm zip:cf），Cloudflare 控制台可直接拖拽上传
@@ -597,7 +600,7 @@ attachments 追加 review_status（pending | approved | rejected）、review_by�
 **后几批的列变更**：`forum_threads` 加 `featured`（精华，默认 0）——置顶 / 锁定是既有的 `pinned` / `locked`，精华跟它们走同一条审批路由，只是只认 admin 与 mod；`games` 加 `rating_count`（票数，写票后回填，列表排序与 JSON-LD 都读它）；`daily_results` 加 `makeup` 与 `done_day`；`play_replays` 加 `host_user_id` 与 `guest_user_id`（棋局结束时把双方账号写进棋谱，「只看我的」按账号匹配；更早的行这两列是 0，查询时回退按昵称匹配）。
 补做**记在目标日那一行**（`makeup=1`，行里的 `day` 是「本该完成的那天」），`done_day` 记服务端实际收到上报的日期；**补做不计连续天数**（连续只喂 `makeup=0` 的那些行）——否则一天补一次就能把连续天数无限续下去，对按时打卡的人不公平；补做照常进总完成数、当月全勤与日历格子。
 前两处列跟着建表语句与幂等补列走（Express 线 `src/db.js` 的 `addColumn`、D1 线 `worker/schema.js` 的 `ADD_COLUMNS`）；`daily_results` 这两列是**运行期自愈**补的：`src/social.js` 与 `worker/social.js` 的 `ensureDaily()` 先 `PRAGMA table_info` 查一遍，缺了才 `ALTER TABLE`——那一轮 `src/db.js` 的 `migrate()` 与 `worker/schema.js` 都不许动，走这套幂等补列两边才不会打架。
-第十四批的 `user_rewards` 同样是**运行期自愈**的：`src/rewards.js` 带着 `REWARD_LEDGER_DDL` 建表建索引（`ensureLedger()`，`src/db.js` 的 `migrate()` 与 `worker/schema.js` 也各自摊平了同一份常量），第十五批附件那 6 列跟着 `src/db.js` 的 `ATTACH_REVIEW_COLUMNS` / `ATTACH_REVIEW_DDL` 与 `worker/schema.js` 的同名块走；两者都没有单独写进 `migrations/`，两条线都在各自正式入口里幂等补齐。
+第十四批的 `user_rewards` 同样是**运行期自愈**的：`src/rewards.js` 带着 `REWARD_LEDGER_DDL` 建表建索引（`ensureLedger()`，`src/db.js` 的 `migrate()` 与 `worker/schema.js` 也各自摊平了同一份常量），第十五批附件那 6 列跟着 `src/db.js` 的 `ATTACH_REVIEW_COLUMNS` / `ATTACH_REVIEW_DDL` 与 `worker/schema.js` 的同名块走；早先这两拨都没有单独写进 `migrations/`（两条线各自在正式入口里幂等补齐）；现在 `migrations/0014_sqlite_parity.sql` 把它们一次性补齐了，裸跑 `migrations/` 也能建出与 `migrate()` 完全一致的库，`tools/schema-migrations-test.mjs` 每次都会逐表逐列逐索引比对。
 
 **评分是怎么算的**：写票用 SQLite 的 UPSERT
 （`INSERT ... ON CONFLICT(game_id, visitor) DO UPDATE SET stars = excluded.stars`），

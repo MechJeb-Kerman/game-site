@@ -62,6 +62,7 @@ const SUITES = [
   ['worker-mail-oauth', 'worker-mail-oauth-test.mjs', 'Worker 邮件/登录'],
   ['worker-search', 'worker-search-test.mjs', 'Worker 搜索'],
   ['worker-static', 'worker-test.mjs', 'Worker 静态版冒烟'],
+  ['schema-migrations', 'schema-migrations-test.mjs', '迁移版本表与两套 schema 对齐'],
   ['check-forum', 'check-forum-host.mjs', '论坛主机判定'],
   ['check-game', 'game-contract-check.mjs', '游戏契约（每个 games/<slug>/index.html）'],
   ['account', 'account-test.mjs', '账号整合（跑在临时站点上）', true],

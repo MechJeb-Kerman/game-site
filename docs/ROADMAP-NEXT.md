@@ -12,6 +12,7 @@
 - **CI**（`.github/workflows/ci.yml` + `docs/CI.md`）：语法检查 → 零依赖单元测试 → 建库 → 真起服务打 18 条关键路由。
 - `npm run test:hot`（`tools/hot-test.mjs`）：40 条断言，覆盖打分、趋势、年龄衰减、robots/sitemap 文本与两个 JSON-LD。
 - **锁文件**（`package-lock.json` + 刷新后的 `pnpm-lock.yaml`）：npm 与 pnpm 两份锁都入库且版本对齐（67 个包只剩 `ms` 一条不同依赖链的正常差异），CI 两个 job 的 `npm install` 全部换成 `npm ci --no-audit --no-fund`，构建可复现。
+- **DB 迁移版本化**（`src/db.js` 的 `runSqlMigrations()` + `migrations/0014_sqlite_parity.sql`）：SQLite 侧也有 `schema_migrations`（name / checksum / applied_at），`migrate()` 结尾按文件名序执行 `migrations/*.sql` 里未记录的迁移；老库第一次见面只做**回填**（marked applied，绝不重跑 0012 那种整表重建），已应用的迁移文件被改动只报 `drift` 告警不重跑，`ALTER ... ADD COLUMN` 撞已存在的列时跳过。`0003_posts.sql` 补上漏掉的 `comments.parent_id`（否则全新库跑到 0012 必报 no such column）；新增 `0014_sqlite_parity.sql` 把此前只在代码里补的 7 张表 / 21 列 / 13 条索引补齐。`tools/schema-migrations-test.mjs`（39 条断言）逐表逐列逐索引比对「裸跑 migrations」与「`migrate()`」两条路径，两套 schema 从此不会漂。
 - **导航页补齐 fishport.cn 全量子域**：清单 9 → 14 个站点，新增「游戏服务器」分组；`mc.fishport.cn` / `test.fishport.cn` 只有 `_minecraft._tcp` 的 SRV 记录、浏览器打不开，所以渲染成「点一下复制地址」的 `button.pf-mc`（`mc` 字段而不是 `url`），JSON-LD 只写 description 不写 url。
 
 ## 近期（下一两个迭代）
@@ -31,8 +32,6 @@ Cloudflare Workers 版（`worker/app.js`，218 KB）仍是 10/20 的快照，没
 
 ## 中期
 
-- **DB 迁移工具**：`src/db.js` 的 `migrate()` 是「一堆 DDL 直接执行」，而 `migrations/` 目录只给 D1 用，两套 schema 已经靠人肉保持同步。
-  引入一个轻量版本表（`schema_migrations`）让 `0001…0013` 在 SQLite 侧也按序执行，彻底告别两处手改。
 - **限流观测**：`src/ratelimit.js` 的 `createBanCache` 失败会退化成内存（见测试日志），线上应暴露一个 `/admin/ratelimit-stats`。
 - **搜索后端**：`meiliBackend` / `sqlBackend` 已有适配层与测试，缺的是后台索引重建的定时任务与失败回退策略。
 - **附件审核**：`attachAdminPage` 与 `ATTACH_REVIEW_DDL` 已就位，缺批量审核与过期清理。
