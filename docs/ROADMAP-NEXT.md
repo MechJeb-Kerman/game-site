@@ -11,6 +11,8 @@
   首页/游戏页的 JSON-LD 也换成 `websiteJsonLd` / `gameJsonLd`，避免两处各写一份。
 - **CI**（`.github/workflows/ci.yml` + `docs/CI.md`）：语法检查 → 零依赖单元测试 → 建库 → 真起服务打 18 条关键路由。
 - `npm run test:hot`（`tools/hot-test.mjs`）：40 条断言，覆盖打分、趋势、年龄衰减、robots/sitemap 文本与两个 JSON-LD。
+- **锁文件**（`package-lock.json` + 刷新后的 `pnpm-lock.yaml`）：npm 与 pnpm 两份锁都入库且版本对齐（67 个包只剩 `ms` 一条不同依赖链的正常差异），CI 两个 job 的 `npm install` 全部换成 `npm ci --no-audit --no-fund`，构建可复现。
+- **导航页补齐 fishport.cn 全量子域**：清单 9 → 14 个站点，新增「游戏服务器」分组；`mc.fishport.cn` / `test.fishport.cn` 只有 `_minecraft._tcp` 的 SRV 记录、浏览器打不开，所以渲染成「点一下复制地址」的 `button.pf-mc`（`mc` 字段而不是 `url`），JSON-LD 只写 description 不写 url。
 
 ## 近期（下一两个迭代）
 
@@ -26,10 +28,6 @@ Cloudflare Workers 版（`worker/app.js`，218 KB）仍是 10/20 的快照，没
 ### 3. 静态导出带上热度榜
 `build:pages`（`tools/build-pages.mjs`）产出的是纯静态站，目前没有 `/hot` 页面。
 导出时把 `hotGames()` 的结果固化进 HTML，并在 `precache.json` 里登记，否则 PWA 离线时这一页 404。
-
-### 4. 锁文件
-仓库只有 `pnpm-lock.yaml`，CI 用 `npm install` 现解析。发布前跑一次 `npm install` 提交 `package-lock.json`，
-CI 改 `npm ci`，构建才可复现。
 
 ## 中期
 

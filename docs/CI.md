@@ -33,7 +33,7 @@
 - **零依赖、零外网优先**：绝大多数脚本只用 `node:sqlite` + 内置模块，CI 不会因为网络抖动假红。
 - **静态站冒烟要基于刚构建的 `dist-cf/`**：`tools/worker-test.mjs` 是把 `dist-cf` 当 `env.ASSETS` 爬站内链接的，不先构建就会把「没有 `hot.html`」误判成 Worker 缺路由——这个坑真实踩过一次。
 - **`node:sqlite` 与 Node 版本**：仓库 `engines.node >= 22.5`，但 22.x 用 `node:sqlite` 还得加 `--experimental-sqlite`；CI 直接钉 **Node 24**。本机开发用 Node 26 也不受影响。
-- **依赖只有 express**：历史用 pnpm、仓库里没有 `package-lock.json`，所以 CI 用 `npm install` 现解析——要锁死版本就提交一份 lock 文件，见待办。
+- **依赖只有 express，两份锁文件都已入库**：`package-lock.json`（npm）与 `pnpm-lock.yaml`（pnpm 9 格式）版本互相对齐，CI 两个 job 都走 `npm ci --no-audit --no-fund`，装出来的依赖版本与本地一致；本地 `npm install` / `pnpm install` 任选。
 
 ## 本地怎么复现
 
@@ -59,5 +59,4 @@ Git Bash 下构建静态站要加 `MSYS2_ARG_CONV_EXCL='*'`，否则 `--base=/` 
 
 - **浏览器端 E2E 没有进 CI**：棋盘拖动、离线队列、对局回放、PWA 安装这些只有 `tools/browser-smoke.mjs` / `tools/pwa-test.mjs` / `tools/board-games-test.mjs` 能测，需要 Chrome + CDP（runner 上装浏览器 + 起 `--remote-debugging-port` 才能进 CI）。
 - **`worker/` 的部署没有 CI**：功能对等有测，但 `wrangler deploy` 与 D1 迁移不在流水线里。
-- **没有 lock 文件**：`npm install` 每次解析出的 express 小版本可能不同；发布前建议 `npm install` 后提交 `package-lock.json`，CI 改 `npm ci`。
 - **`data/games.db` 每次 CI 都是新建的**（`.gitignore` 已排除），榜单/热度在 CI 里恒为空表——断言只校验结构与状态码，不校验具体排名。

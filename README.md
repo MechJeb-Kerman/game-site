@@ -58,7 +58,7 @@
 ## 环境要求
 
 - **Node.js >= 22.5**（用到内置 `node:sqlite`，需要 `--experimental-sqlite` 以下的新版本能力）
-- pnpm 或 npm 任选其一
+- pnpm 或 npm 任选其一（两份锁文件都已入库：`package-lock.json` 给 npm，`pnpm-lock.yaml` 给 pnpm，CI 用 `npm ci`）
 
 > 本机如果 `node` 不在 PATH 里，可以直接用 DSH 捆绑运行时：
 >
@@ -72,7 +72,7 @@
 ## 快速开始
 
 ```bash
-pnpm install --registry=https://registry.npmmirror.com   # 国内网络走镜像源
+pnpm install --frozen-lockfile --registry=https://registry.npmmirror.com   # 国内网络走镜像源；npm 用户换 npm ci --registry=...
 pnpm start                                               # 或 pnpm dev（--watch 热重启）
 ```
 
