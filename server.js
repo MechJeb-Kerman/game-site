@@ -25,6 +25,7 @@ import { createCache, redisLikeAdapter } from './src/rank-cache.js';
 import * as outbox from './src/outbox.js';
 import * as attachments from './src/attachments.js';
 import { createBanCache } from './src/ratelimit.js';
+import { makeSearchIndexer, gameSearchDoc } from './src/search-index.js';
 import * as elo from './src/elo.js';
 import * as og from './src/og.js';
 import * as rules from './src/rules/index.js';
@@ -557,6 +558,48 @@ function getSearchBackend() {
   if (MEILI_HOST) console.log('[search] 主后端 meilisearch ' + MEILI_HOST + ' index=' + MEILI_INDEX);
   return searchBackendInstance;
 }
+
+/**
+ * 搜索索引重建（Meilisearch 灌库）：与 /search 的主后端是同一套配置，但这里是「写」的方向。
+ *
+ * 为什么放在进程里而不是只留 tools/meili-index.mjs：CLI 适合首灌与人工补数据，
+ * 但游戏上下架是随时发生的——索引会慢慢落后于库。这里用一个定时器定期把 status=1 的全量重推一遍，
+ * 幂等（primaryKey=slug，重复是覆盖），所以不需要增量 diff。
+ *
+ * env：
+ *   MEILI_REINDEX=0          关掉自动重建（手动 POST /admin/search/reindex 仍可用）
+ *   MEILI_REINDEX_MS         重建间隔，默认 3600000（1 小时）
+ *   MEILI_REINDEX_ON_START=0 启动时不立刻跑一轮（默认会跑，且延时 5 秒避开启动高峰）
+ *
+ * 失败不重试、不影响任何请求：这一轮挂了下一轮再来，错误留在 stats().lastError 里给后台页看。
+ */
+const MEILI_REINDEX_MS = Number(process.env.MEILI_REINDEX_MS) > 0 ? Number(process.env.MEILI_REINDEX_MS) : 3600000;
+
+/** 取待灌文档：直接查本地 SQLite（tools/meili-index.mjs 的 SELECT 在这里以 data 层口径复刻） */
+function loadSearchDocs() {
+  const rows = sqlite.prepare(
+    'SELECT g.slug, g.title, g.subtitle, g.description, g.tags, g.created_at, g.search_pinyin,' +
+    ' c.slug AS category FROM games g LEFT JOIN categories c ON c.id = g.category_id' +
+    ' WHERE g.status = 1 ORDER BY g.id'
+  ).all();
+  const docs = [];
+  for (const row of rows) {
+    const doc = gameSearchDoc(row);
+    if (doc) docs.push(doc);
+  }
+  return { docs, total: docs.length };
+}
+
+const searchIndexer = makeSearchIndexer({
+  url: MEILI_HOST,
+  apiKey: process.env.MEILI_API_KEY || '',
+  index: MEILI_INDEX,
+  intervalMs: MEILI_REINDEX_MS,
+  loadDocs: async () => loadSearchDocs(),
+  // 灌库自己的超时比查询宽松（查询 1.5s，灌库 10s）：一批 100 条要走网络
+  timeoutMs: Number(process.env.MEILI_INDEX_TIMEOUT_MS) > 0 ? Number(process.env.MEILI_INDEX_TIMEOUT_MS) : 10000,
+  applySettings: true
+});
 
 /**
  * 映射层：把后端返回的 items 变成 ui.listPage / 建议接口期望的「完整游戏行」。
@@ -1841,12 +1884,28 @@ app.get('/admin/ratelimit-stats', requireAdmin, (req, res) => {
       backend: searchBackendInstance ? searchBackendInstance.enabledBackend() : null,
       stats: searchBackendInstance ? searchBackendInstance.stats() : null
     },
+    reindex: searchIndexer.stats(),
     runtime: {
       uptimeSec: Math.round(process.uptime()),
       rssMb: Math.round(mem.rss / 1048576),
       node: process.version
     }
   }));
+});
+
+/**
+ * 手动触发一次索引重建（后台按钮走这里）。立刻 302 回观测页，重建在后台跑、不占这次请求；
+ * 结果下一轮刷新 /admin/ratelimit-stats 的「🔄 搜索索引重建」就能看到。
+ * 没配 MEILI_HOST 时直接回观测页：搜索本来只走本站 SQL，没有索引可建。
+ */
+app.post('/admin/search/reindex', requireAdmin, (req, res) => {
+  if (!MEILI_HOST) return res.redirect('/admin/ratelimit-stats');
+  data.logAudit(req.user, 'search.reindex', MEILI_INDEX, '手动触发');
+  searchIndexer.run('manual').then((r) => {
+    if (r && r.ok) console.log('[search:reindex] 手动重建完成：' + r.count + ' 条 / ' + r.batches + ' 批（' + r.durationMs + 'ms）');
+    else console.error('[search:reindex] 手动重建失败：' + ((r && (r.error || r.skipped)) || 'unknown'));
+  }).catch(() => {});
+  res.redirect('/admin/ratelimit-stats');
 });
 
 /** 送达率 / 抑制名单后台页（管理后台「📮 邮件」里的入口落点） */
@@ -2663,6 +2722,32 @@ async function retryDueMail(now = Date.now(), limit = 20) {
 if (process.env.MAIL_TICK !== '0') {
   const mailTimer = setInterval(() => { retryDueMail().catch(() => {}); }, MAIL_TICK_MS);
   if (mailTimer.unref) mailTimer.unref();
+}
+
+/* ================= 搜索索引重建循环 ================= */
+
+/**
+ * 定时把库里的上架游戏重推一遍给 Meilisearch（幂等覆盖，不需要增量 diff）。
+ * 没配 MEILI_HOST 时 searchIndexer.run() 自己会 skipped:'unconfigured'，这里连日志都不打。
+ * MEILI_REINDEX=0 关掉自动轮，只留 POST /admin/search/reindex 手动触发。
+ */
+function searchReindexTick(trigger) {
+  if (!MEILI_HOST) return Promise.resolve({ ok: false, skipped: 'unconfigured' });
+  return searchIndexer.run(trigger).then((r) => {
+    if (r && r.ok) console.log('[search:reindex] ' + trigger + ' 重建完成：' + r.count + ' 条 / ' + r.batches + ' 批（' + r.durationMs + 'ms）');
+    else if (r && r.error) console.error('[search:reindex] ' + trigger + ' 重建失败：' + r.error);
+    return r;
+  });
+}
+
+if (process.env.MEILI_REINDEX !== '0' && MEILI_HOST) {
+  const reindexTimer = setInterval(() => { searchReindexTick('schedule').catch(() => {}); }, MEILI_REINDEX_MS);
+  if (reindexTimer.unref) reindexTimer.unref();
+  // 启动后延 5 秒跑第一轮：避开同时启动的其它初始化，也别让首灌拖慢第一条请求
+  if (process.env.MEILI_REINDEX_ON_START !== '0') {
+    const firstTimer = setTimeout(() => { searchReindexTick('startup').catch(() => {}); }, 5000);
+    if (firstTimer.unref) firstTimer.unref();
+  }
 }
 
 /**

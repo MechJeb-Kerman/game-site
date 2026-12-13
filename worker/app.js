@@ -22,6 +22,7 @@ import { dayKey, makeupCheck } from '../src/daily.js';
 import { rankHotGames } from '../src/hot-score.js';
 import { replayCardSvg, profileCardSvg, dailyCardSvg } from '../src/cards.js';
 import { makeSearchBackend, sqlBackend, meiliBackend } from '../src/search.js';
+import { makeSearchIndexer, gameSearchDoc } from '../src/search-index.js';
 import { createCache, redisLikeAdapter } from '../src/rank-cache.js';
 import * as outbox from './outbox.js';
 import * as attach from './attachments.js';
@@ -1192,6 +1193,75 @@ async function pageAdminMail(ctx) {
 }
 
 /** 限流与缓存观测页（对应 Express 的 GET /admin/ratelimit-stats） */
+/* ---------- 搜索索引重建（对应 Express 的 searchIndexer + 定时器） ---------- */
+
+/**
+ * 索引重建的共享状态：Workers 每个请求可能落在不同 isolate 上，状态放模块级，
+ * 同一条 isolate 内多次请求看到的「上次运行/失败次数」才是连续的（被回收就归零，与其它 stats 一样）。
+ */
+const searchReindexState = {};
+let searchReindexAt = 0;
+
+/**
+ * 造一个重建器：配置来自 env，取文档来自本次请求的 D1 绑定。
+ * 状态从 state 里共享，所以每次新建实例也不会丢计数。
+ */
+function searchIndexerFor(env, db) {
+  const cfg = searchConfig(env);
+  const raw = Number(String(env && env.MEILI_REINDEX_MS || '').trim());
+  return makeSearchIndexer({
+    url: cfg.host,
+    apiKey: cfg.apiKey,
+    index: cfg.index,
+    intervalMs: Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 3600000,
+    state: searchReindexState,
+    loadDocs: async function () {
+      const r = await data.loadSearchDocs(db);
+      const docs = [];
+      for (const row of r.rows) {
+        const doc = gameSearchDoc(row);
+        if (doc) docs.push(doc);
+      }
+      return { docs: docs, total: docs.length };
+    }
+  });
+}
+
+/** 观测页要的那份数（没有 Meili 也返回一份 configured:false 的，页面据此把按钮变灰） */
+function searchReindexStats(env) {
+  const cfg = searchConfig(env);
+  const raw = Number(String(env && env.MEILI_REINDEX_MS || '').trim());
+  return makeSearchIndexer({
+    url: cfg.host,
+    apiKey: cfg.apiKey,
+    index: cfg.index,
+    intervalMs: Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 3600000,
+    state: searchReindexState
+  }).stats();
+}
+
+/**
+ * 机会式重建：与 mailRetryTick 同形 —— 每请求末尾看一眼，到点了就丢后台跑一轮。
+ * Workers 没有常驻进程，所以这里没有 setInterval；真要做成定时的，得加 Cron Trigger
+ * （export default { fetch, scheduled }），本轮只做机会式 + 手动触发两条路。
+ * MEILI_REINDEX=0 关掉；没配 MEILI_HOST 直接跳过（搜索本来就只走本站 SQL）。
+ */
+export async function searchReindexTick(ctx) {
+  const now = Date.now();
+  const raw = Number(String(ctx.env && ctx.env.MEILI_REINDEX_MS || '').trim());
+  const tickMs = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 3600000;
+  if (now - searchReindexAt < tickMs) return { skipped: 'throttled' };
+  searchReindexAt = now;
+  if (ctx.env && ctx.env.MEILI_REINDEX === '0') return { skipped: 'off' };
+  const cfg = searchConfig(ctx.env);
+  if (!cfg.host) return { skipped: 'unconfigured' };
+  const indexer = searchIndexerFor(ctx.env, ctx.db);
+  const r = await indexer.run('opportunistic');
+  if (r && r.ok) console.log('[search:reindex] 机会式重建完成：' + r.count + ' 条 / ' + r.batches + ' 批');
+  else if (r && r.error) console.error('[search:reindex] 机会式重建失败：' + r.error);
+  return r;
+}
+
 function pageAdminRatelimit(ctx) {
   const cfg = searchConfig(ctx.env);
   const backend = searchBackendFor(ctx.env);
@@ -1211,9 +1281,23 @@ function pageAdminRatelimit(ctx) {
       backend: backend ? backend.enabledBackend() : null,
       stats: backend ? backend.stats() : null
     },
+    reindex: searchReindexStats(ctx.env),
     // Workers 没有常驻进程：uptime / RSS 无从谈起，D1 与静态资源也不在本进程里
     runtime: { note: 'Workers isolate' }
   }));
+}
+
+/** 手动触发一次索引重建（对应 Express 的 POST /admin/search/reindex） */
+async function adminSearchReindex(ctx) {
+  const cfg = searchConfig(ctx.env);
+  if (!cfg.host) return redirectTo(ctx, '/admin/ratelimit-stats');
+  await data.logAudit(ctx.db, ctx.user, 'search.reindex', cfg.index, '手动触发');
+  const indexer = searchIndexerFor(ctx.env, ctx.db);
+  // waitUntil 拿不到（route 里没有 execCtx），就地跑：一批 100 条，量小，几十毫秒到一两秒
+  const r = await indexer.run('manual');
+  if (r && r.ok) console.log('[search:reindex] 手动重建完成：' + r.count + ' 条 / ' + r.batches + ' 批');
+  else if (r && r.error) console.error('[search:reindex] 手动重建失败：' + r.error);
+  return redirectTo(ctx, '/admin/ratelimit-stats');
 }
 
 async function adminMailSuppress(ctx) {
@@ -2746,6 +2830,7 @@ const ROUTES = [
   { m: 'GET', p: '/admin/mail', fn: pageAdminMail, need: 'admin' },
   { m: 'POST', p: '/admin/mail/suppress', fn: adminMailSuppress, need: 'admin' },
   { m: 'POST', p: '/admin/mail/unsuppress', fn: adminMailUnsuppress, need: 'admin' },
+  { m: 'POST', p: '/admin/search/reindex', fn: adminSearchReindex, need: 'admin' },
   { m: 'POST', p: '/webhooks/mail-bounce', fn: webhookMailBounce },
   { m: 'GET', p: '/admin/games/:slug/delete', fn: adminDeletePage, need: 'admin' },
   { m: 'POST', p: '/admin/games/:slug/delete', fn: adminDelete, need: 'admin' },
@@ -3603,6 +3688,11 @@ export async function appFetch(request, env, execCtx) {
   const tick = mailRetryTick(ctx);
   if (execCtx && typeof execCtx.waitUntil === 'function') execCtx.waitUntil(tick);
   else await tick;
+
+  // 搜索索引重建：与邮件同一个位置、同一种「机会式」调度（没有 Meili 时内部直接跳过）
+  const sTick = searchReindexTick(ctx);
+  if (execCtx && typeof execCtx.waitUntil === 'function') execCtx.waitUntil(sTick);
+  else await sTick;
 
   return res;
 }

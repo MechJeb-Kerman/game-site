@@ -149,6 +149,19 @@ export async function reindexSearchIndex(db, force = false) {
   return rows.results.length;
 }
 
+/**
+ * 取全部上架游戏的索引文档（供 Meilisearch 灌库）。
+ * 与 src/search-index.js 的 gameSearchDoc 同口径：只挑该进索引的列，不在 SQL 里做拼接。
+ */
+export async function loadSearchDocs(db) {
+  const rows = await db.prepare(
+    'SELECT g.slug, g.title, g.subtitle, g.description, g.tags, g.created_at, g.search_pinyin,' +
+    ' c.slug AS category FROM games g LEFT JOIN categories c ON c.id = g.category_id' +
+    ' WHERE g.status = 1 ORDER BY g.id'
+  ).all();
+  return { rows: rows.results || [] };
+}
+
 export async function getGame(db, slug) {
   const row = await db.prepare(SELECT_BASE + ' WHERE g.slug = ? AND g.status = 1').bind(slug).first();
   return mapGame(row || null);

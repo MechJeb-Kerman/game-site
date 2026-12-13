@@ -330,10 +330,13 @@ export function mailAdminPage({ origin, user = null, stats = null, suppressed = 
  *   ② 论坛频控到底拒了多少（被拒集中在哪个窗口，是不是该调 gapSeconds / perDay）；
  *   ③ 榜单与规则缓存命中率如何（命中率掉下来通常意味着进程刚重启或库刚被写热）。
  * 数字口径全部来自 src/ratelimit.js / src/rank-cache.js 的 stats()，这一层不重新统计。
+ *
+ * reindex 是 Meilisearch 索引重建的观察点（src/search-index.js 的 stats()）：灌库是后台活儿，
+ * 页面只回答「上次什么时候跑的、推了多少条、失败没有、下一轮什么时候」，并给一个手动重建的按钮。
  */
 export function ratelimitAdminPage({
   origin = '', user = null, line = 'express',
-  ban = null, forum = null, rank = null, rules = null, search = null, runtime = null
+  ban = null, forum = null, rank = null, rules = null, search = null, reindex = null, runtime = null
 }) {
   const n = (v) => fmtNum(Number(v) || 0);
 
@@ -447,6 +450,25 @@ export function ratelimitAdminPage({
     ['lastError', seStats && seStats.lastError ? '<code>' + esc(String(seStats.lastError).slice(0, 160)) + '</code>（' + esc(String(seStats.lastErrorLeg || '—')) + ' 腿）' : undefined]
   ].filter((p) => p[1] !== undefined)), '没有搜索后端信息');
 
+  // 索引重建（Meilisearch 灌库）：后台活儿，只报「上次/下次/成败」，外加一个手动重建按钮
+  const ri = reindex || {};
+  const riLast = Number(ri.lastRunAt);
+  const riNext = Number(ri.nextRunAt);
+  const riResult = ri.lastOk === true
+    ? '<b>' + n(ri.lastCount) + '</b> 条 · ' + n(ri.lastBatches) + ' 批<small class="dim">（库里待索引 ' + n(ri.lastTotal) + ' 条）</small>'
+    : (ri.lastOk === false ? '<span class="pill s2">失败</span> <small class="dim">已推 ' + n(ri.lastCount) + ' 条</small>' : '<small class="dim">还没跑过</small>');
+  const reindexBox = wrap('<th>项</th><th>值</th>', kvRows([
+    ['配置', ri.configured ? '<code>' + esc(ri.index || '已配置') + '</code> · 每批 ' + n(ri.batchSize) + ' 条' : '<small class="dim">没配 MEILI_HOST —— 索引重建不启用</small>'],
+    ['自动重建', Number(ri.intervalMs) > 0 ? '每 ' + dur(ri.intervalMs) + ' 一次' : '<small class="dim">关（只手动 / 机会式）</small>'],
+    ['上次运行', Number.isFinite(riLast) && riLast > 0 ? sinceTime(riLast) + ' <small class="dim">（' + esc(String(ri.lastTrigger || '—')) + ' 触发）</small>' : undefined],
+    ['上次结果', ri.configured ? riResult : undefined],
+    ['上次耗时', Number(ri.lastDurationMs) >= 0 && ri.lastDurationMs !== null ? dur(ri.lastDurationMs) : undefined],
+    ['下一轮', Number.isFinite(riNext) && riNext > 0 ? sinceTime(riNext) + ' <small class="dim">（' + dur(riNext - Date.now()) + ' 后）</small>' : undefined],
+    ['累计', n(ri.runs) + ' 次 · 失败 ' + n(ri.failures) + ' 次 · 跳过 ' + n(ri.skipped) + ' 次' + (ri.busy ? ' · 撞车 ' + n(ri.busy) + ' 次' : '')],
+    ['正在跑', ri.running ? '<span class="pill s1">是</span>' : '<small class="dim">否</small>'],
+    ['lastError', ri.lastError ? '<code>' + esc(String(ri.lastError).slice(0, 240)) + '</code>' : undefined]
+  ].filter((p) => p[1] !== undefined)), '没有索引重建信息');
+
   const runtimeBox = runtime ? wrap('<th>项</th><th>值</th>', kvRows([
     ['line', '<code>' + esc(line) + '</code> <small class="dim">（express = Node 常驻进程 / worker = Cloudflare Workers）</small>'],
     ['uptime', runtime.uptimeSec !== undefined ? dur(Number(runtime.uptimeSec) * 1000) : undefined],
@@ -494,6 +516,15 @@ export function ratelimitAdminPage({
   <div class="panel">
     <div class="sec-head"><h2>🔍 搜索后端</h2><span class="dim">主后端挂了会熔断并退到本站 SQL；熔断器状态是 closed / open / half-open</span></div>
     ${searchBox}
+  </div>
+
+  <div class="panel">
+    <div class="sec-head"><h2>🔄 搜索索引重建</h2><span class="dim">把库里 status=1 的游戏灌进 Meilisearch；以 slug 为主键，重复跑是覆盖，不会重复入库</span></div>
+    ${reindexBox}
+    <form class="auth-form" method="post" action="/admin/search/reindex">
+      <button class="btn" type="submit"${ri.configured ? '' : ' disabled'}>立即重建索引</button>
+    </form>
+    <p class="dim" style="margin:8px 0 0">重建在后台跑（不占这次请求）：点完回本页刷新，看「上次运行」那一行。没配 <code>MEILI_HOST</code> 时按钮是灰的 —— 搜索本来就只走本站 SQL，没有索引可建。</p>
   </div>
 
   <div class="panel">

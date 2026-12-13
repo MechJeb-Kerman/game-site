@@ -114,7 +114,7 @@ pnpm start                                               # 或 pnpm dev（--watc
 ```
 game-site/
 ├── server.js            Express 入口：安全头、静态目录、页面路由、API、登录守卫
-├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay / test:db-migrations / test:ratelimit-admin / test:attach-admin
+├── package.json         type: module，scripts: start / dev / reset / smoke / check:forum / test:account / test:features / test:gamepad / test:play / test:boards / test:worker / test:worker-play / test:worker-app / test:worker-features / test:mail / test:worker-mail / test:rules / test:cards / test:adapters / test:search / test:worker-search / test:pwa / build:pages / smoke:pages / zip:cf / serve:dist / serve:worker / gen:changelog / gen:seed / gen:icons / gen:precache / gen:sw / index:meili / check:game / test:attachments / test:daily / test:elo / test:tags / test:oauth / test:og / test:outbox / test:ratelimit / test:rules-xiangqi / test:rules-chess / test:meili / test:feed / test:replay / test:db-migrations / test:ratelimit-admin / test:attach-admin / test:search-reindex
 ├── data/games.db        SQLite 数据库（首次启动自动生成）
 ├── src/
 │   ├── db.js            数据库连接、PRAGMA、建表与索引，以及 migrations/ 版本表执行器（runSqlMigrations）
@@ -214,6 +214,7 @@ game-site/
 │   ├── mail-report-test.mjs     邮件送达率与抑制名单 114 项（Express 57 + Workers 57）：suppress / unsuppress / isSuppressed / 入队拒收 / deliveryStats 分档（pnpm test:outbox-report）
 │   ├── mail-admin-test.mjs      /admin/mail 后台与退信回调 68 项：后台页六区块 / 权限 / 抑制与解除 / 名单挡投递 / 退信与投诉四分支 / 进程内闸门（pnpm test:mail-admin）
 │   ├── ratelimit-admin-test.mjs /admin/ratelimit-stats 观测页 43 项：两线渲染与六面板 / 权限（未登录与普通用户）/ 频控窗口口径 / 命中率分母为 0 显示「—」/ 两条线各自的空态 / 后台入口（pnpm test:ratelimit-admin）
+│   ├── search-reindex-test.mjs 搜索索引重建 60 项：观测页面板与灰按钮 / 权限 / 手动触发先 PUT settings 再 POST documents（primaryKey=slug、条数等于 status=1）/ 假 Meili 回 500 时 lastError 可见与累计失败 / Worker 未配置态零请求 / Worker 有 D1 文档时真实推送（pnpm test:search-reindex）
 │   ├── push-test.mjs            Web Push 143 项：RFC 8291 测试向量 / 头布局与密文长度 / VAPID JWT / 假推送服务 404·410·500·201 / 两条线装配一致性 / 未配置空转（pnpm test:push）
 │   ├── daily-reward-test.mjs    打卡奖励 143 项：8 档奖励清单 / 连续与累计的临界值 / 月度全勤与跨月 / 补做与断签口径 / 缺字段降级 / 等级叠加与徽章回归（pnpm test:rewards）
 │   ├── replay-identity-test.mjs 棋谱账号级绑定 133 项（两条线各一套）：建房 / 加入 / 匹配落 userId、saveReplay 拷进棋谱、ownerId 过滤、老库自动补列与回退昵称（pnpm test:replay-identity）
@@ -329,7 +330,8 @@ game-site/
 | POST | `/admin/posts/:slug/status` | 发布 / 撤回一条公告（需 admin） |
 | GET | `/admin/mail` | 邮件送达率与抑制名单（需 admin）：状态与 tag 分档、TOP 错误、名单增删 |
 | POST | `/admin/mail/suppress` · `/admin/mail/unsuppress` | 手工加 / 解邮件抑制地址（需 admin），顺手把队里待发的那封落 `failed` |
-| GET | `/admin/ratelimit-stats` | 限流与缓存观测（需 admin）：封禁缓存 / 论坛热路径频控 / 榜单缓存 / 规则缓存 / 搜索后端熔断 / 进程内存与 uptime，数字都是进程内计数、重启归零 |
+| GET | `/admin/ratelimit-stats` | 限流与缓存观测（需 admin）：封禁缓存 / 论坛热路径频控 / 榜单缓存 / 规则缓存 / 搜索后端熔断 / 搜索索引重建 / 进程内存与 uptime，数字都是进程内计数、重启归零 |
+| POST | `/admin/search/reindex` | 手动重建搜索索引（需 admin）：立即 302 回观测页，实际推送在后台跑；没配 `MEILI_HOST` 时直接跳回、不发请求 |
 | POST | `/webhooks/mail-bounce` | 邮件服务商的退信 / 投诉回调：校验 `MAIL_WEBHOOK_SECRET`，命中就记 `bounced` 并把地址加进抑制名单 |
 | GET | `/forum` | 论坛首页：板块导航 + 最新主题 + 搜索（`?q= &tag= &page=`，`tag` 取前 24 字符，游客只见已发布） |
 | GET | `/forum/f/:slug` | 板块页（`general` 综合讨论 / `guide` 攻略心得 / `help` 求助答疑 / `meta` 站务反馈） |
